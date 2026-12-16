@@ -1,0 +1,151 @@
+"""Turn the raw public files into one small DuckDB database of monthly totals."""
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+
+from airport_agent.config import MIN_RUNWAY_FT
+
+T100_COLUMNS = ["YEAR", "MONTH", "ORIGIN", "DEST", "CLASS",
+                "DEPARTURES_PERFORMED", "SEATS", "PASSENGERS", "DISTANCE"]
+ONTIME_COLUMNS = ["Year", "Month", "Origin", "Dest", "TaxiOut", "ArrDel15", "NASDelay", "Cancelled"]
+AIRPORT_COLUMNS = ["ident", "type", "name", "iata_code", "iso_country", "iso_region",
+                   "municipality", "latitude_deg", "longitude_deg", "scheduled_service"]
+RUNWAY_COLUMNS = ["airport_ident", "length_ft", "closed", "le_ident"]
+
+Month = tuple[int, int]
+
+
+def _index(month: Month) -> int:
+    return month[0] * 12 + month[1] - 1
+
+
+def _month(index: int) -> Month:
+    return index // 12, index % 12 + 1
+
+
+def _read(path: Path, columns: list[str], **kwargs) -> Iterator[pd.DataFrame]:
+    """Yield the wanted columns of a CSV, or of the CSV inside a zip, in chunks."""
+    archive = zipfile.ZipFile(path) if path.suffix == ".zip" else None
+    try:
+        if archive:
+            name = next(n for n in archive.namelist() if n.lower().endswith(".csv"))
+        with (archive.open(name) if archive else open(path, "rb")) as handle:
+            header = pd.read_csv(handle, nrows=0).columns
+        missing = [c for c in columns if c not in header]
+        if missing:
+            raise ValueError(f"{path.name} is missing columns: {', '.join(missing)}")
+        with (archive.open(name) if archive else open(path, "rb")) as handle:
+            # keep_default_na=False so codes such as "NA" (North America) stay text.
+            yield from pd.read_csv(handle, usecols=columns, chunksize=200_000,
+                                   keep_default_na=False, na_values=[""], **kwargs)
+    finally:
+        if archive:
+            archive.close()
+
+
+def _files(folder: Path) -> list[Path]:
+    files = sorted(p for p in folder.glob("*") if p.suffix.lower() in (".csv", ".zip"))
+    if not files:
+        raise ValueError(f"No data files in {folder}")
+    return files
+
+
+def _read_t100(raw_dir: Path) -> pd.DataFrame:
+    keys = ["YEAR", "MONTH", "ORIGIN", "DEST", "CLASS", "DISTANCE"]
+    values = ["DEPARTURES_PERFORMED", "SEATS", "PASSENGERS"]
+    parts = [chunk.groupby(keys, as_index=False)[values].sum()
+             for path in _files(raw_dir / "t100")
+             for chunk in _read(path, T100_COLUMNS)]
+    return pd.concat(parts).groupby(keys, as_index=False)[values].sum()
+
+
+def latest_t100_month(raw_dir: Path) -> Month:
+    months = _read_t100(raw_dir)[["YEAR", "MONTH"]]
+    return _month(int((months.YEAR * 12 + months.MONTH - 1).max()))
+
+
+def _require(found: set[int], wanted: range, source: str) -> None:
+    missing = [_month(i) for i in wanted if i not in found]
+    if missing:
+        listed = ", ".join(f"{year}-{month:02d}" for year, month in missing)
+        raise ValueError(f"{source} data is missing months: {listed}")
+
+
+def _segments(raw_dir: Path) -> tuple[pd.DataFrame, range]:
+    """Traffic for the latest 12 months and the same months three years earlier."""
+    frame = _read_t100(raw_dir)
+    index = frame.YEAR * 12 + frame.MONTH - 1
+    latest = range(int(index.max()) - 11, int(index.max()) + 1)
+    earlier = range(latest.start - 36, latest.stop - 36)
+    _require(set(index), earlier, "T-100")
+    _require(set(index), latest, "T-100")
+    frame = frame[index.isin(latest) | index.isin(earlier)]
+    frame = frame.rename(columns={"DEPARTURES_PERFORMED": "departures"}).rename(columns=str.lower)
+    return frame, latest
+
+
+def _ontime(raw_dir: Path, window: range) -> pd.DataFrame:
+    keys = ["Year", "Month", "airport"]
+    parts, found = [], set()
+    for path in _files(raw_dir / "ontime"):
+        for chunk in _read(path, ONTIME_COLUMNS):
+            index = chunk.Year * 12 + chunk.Month - 1
+            chunk = chunk[index.isin(window)]
+            found.update(index[index.isin(window)])
+            flown = chunk[chunk.Cancelled != 1]
+
+            taxi = flown[flown.TaxiOut.notna()].rename(columns={"Origin": "airport"})
+            parts.append(taxi.groupby(keys).agg(
+                taxi_out_total=("TaxiOut", "sum"), taxi_out_flights=("TaxiOut", "size")))
+
+            arrived = flown[flown.ArrDel15.notna()].rename(columns={"Dest": "airport"})
+            arrived = arrived.assign(nas_late=(arrived.ArrDel15 == 1) & (arrived.NASDelay > 0))
+            parts.append(arrived.groupby(keys).agg(
+                arrivals=("nas_late", "size"), nas_late_arrivals=("nas_late", "sum")))
+    _require(found, window, "On-time")
+    totals = pd.concat(parts).groupby(level=[0, 1, 2]).sum().reset_index()
+    return totals.rename(columns={"Year": "year", "Month": "month"})
+
+
+def _airports(raw_dir: Path) -> pd.DataFrame:
+    runways = pd.concat(_read(raw_dir / "runways.csv", RUNWAY_COLUMNS, dtype={"le_ident": str}))
+    usable = runways[(runways.closed == 0)
+                     & ~runways.le_ident.fillna("").str.startswith("H")
+                     & (runways.length_ft >= MIN_RUNWAY_FT)]
+    open_runways = usable.groupby("airport_ident").size()
+
+    airports = pd.concat(_read(raw_dir / "airports.csv", AIRPORT_COLUMNS))
+    airports = airports[airports.iata_code.notna() & (airports.type != "closed")]
+    # One row per code, preferring the airport with scheduled service.
+    airports = airports.sort_values("scheduled_service", ascending=False, kind="stable")
+    airports = airports.drop_duplicates("iata_code")
+    return pd.DataFrame({
+        "code": airports.iata_code,
+        "name": airports.name,
+        "city": airports.municipality,
+        "state": airports.iso_region.str.split("-").str[1],
+        "country": airports.iso_country,
+        "latitude": airports.latitude_deg,
+        "longitude": airports.longitude_deg,
+        "open_runways": airports.ident.map(open_runways).fillna(0).astype(int),
+    })
+
+
+def build_database(raw_dir: Path, db_path: Path) -> None:
+    """Build the database. Nothing is written unless every input is complete."""
+    segments, latest = _segments(raw_dir)
+    tables = {"airports": _airports(raw_dir), "segments": segments,
+              "ontime": _ontime(raw_dir, latest)}
+
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    partial = db_path.with_name(db_path.name + ".part")
+    partial.unlink(missing_ok=True)
+    with duckdb.connect(str(partial)) as con:
+        for name, frame in tables.items():
+            con.register("frame", frame)
+            con.execute(f"create table {name} as select * from frame")
+            con.unregister("frame")
+    partial.replace(db_path)

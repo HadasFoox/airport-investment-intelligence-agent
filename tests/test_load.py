@@ -1,0 +1,108 @@
+import zipfile
+
+import duckdb
+import pandas as pd
+import pytest
+
+from airport_agent.load import build_database
+
+LATEST = [(2025, m) for m in range(9, 13)] + [(2026, m) for m in range(1, 9)]
+EARLIER = [(year - 3, month) for year, month in LATEST]
+
+
+def airport_rows():
+    base = {"type": "large_airport", "iso_country": "US", "iso_region": "US-MA",
+            "municipality": "Boston", "latitude_deg": 42.4, "longitude_deg": -71.0,
+            "scheduled_service": "yes"}
+    return [
+        {**base, "ident": "KAAA", "iata_code": "AAA", "name": "Alpha"},
+        {**base, "ident": "KBBB", "iata_code": "BBB", "name": "Beta"},
+    ]
+
+
+def runway(ident, length, closed=0, le_ident="09"):
+    return {"airport_ident": ident, "length_ft": length, "closed": closed, "le_ident": le_ident}
+
+
+def t100_rows(months):
+    return [{"YEAR": y, "MONTH": m, "ORIGIN": "AAA", "DEST": "BBB", "CLASS": "F",
+             "DEPARTURES_PERFORMED": 10, "SEATS": 1000, "PASSENGERS": 800, "DISTANCE": 300}
+            for y, m in months]
+
+
+def flight(month_year, late=0, nas=None, taxi=10, cancelled=0):
+    year, month = month_year
+    return {"Year": year, "Month": month, "Origin": "AAA", "Dest": "BBB",
+            "TaxiOut": None if cancelled else taxi, "ArrDel15": None if cancelled else late,
+            "NASDelay": nas, "Cancelled": cancelled}
+
+
+def write_raw(raw, *, runways=None, t100=None, ontime=None):
+    (raw / "t100").mkdir(parents=True)
+    (raw / "ontime").mkdir()
+    pd.DataFrame(airport_rows()).to_csv(raw / "airports.csv", index=False)
+    pd.DataFrame(runways or [runway("KAAA", 9000)]).to_csv(raw / "runways.csv", index=False)
+    t100 = t100 if t100 is not None else t100_rows(EARLIER + LATEST)
+    pd.DataFrame(t100).to_csv(raw / "t100" / "t100.csv", index=False)
+    flights = pd.DataFrame(ontime or [flight(m) for m in LATEST])
+    # BTS ships one zip per month holding the CSV and a readme page.
+    with zipfile.ZipFile(raw / "ontime" / "ontime.zip", "w") as archive:
+        archive.writestr("flights.csv", flights.to_csv(index=False))
+        archive.writestr("readme.html", "<html></html>")
+
+
+def build(tmp_path, **kwargs):
+    write_raw(tmp_path / "raw", **kwargs)
+    build_database(tmp_path / "raw", tmp_path / "db.duckdb")
+    return duckdb.connect(str(tmp_path / "db.duckdb"), read_only=True)
+
+
+def test_open_runways(tmp_path):
+    runways = [runway("KAAA", 9000), runway("KAAA", 5000), runway("KAAA", 9000, closed=1),
+               runway("KAAA", 9000, le_ident="H1"), runway("KAAA", 2886)]
+    con = build(tmp_path, runways=runways)
+    assert con.execute("select open_runways from airports where code='AAA'").fetchone() == (2,)
+    assert con.execute("select state from airports where code='AAA'").fetchone() == ("MA",)
+
+
+def test_ontime_totals(tmp_path):
+    first = LATEST[0]
+    flights = ([flight(first, late=1, nas=20)] * 2 + [flight(first)] * 8
+               + [flight(first, cancelled=1)] + [flight(m) for m in LATEST[1:]])
+    con = build(tmp_path, ontime=flights)
+    where = f"year={first[0]} and month={first[1]}"
+    assert con.execute(
+        f"select arrivals, nas_late_arrivals from ontime where airport='BBB' and {where}"
+    ).fetchone() == (10, 2)
+    assert con.execute(
+        f"select taxi_out_total, taxi_out_flights from ontime where airport='AAA' and {where}"
+    ).fetchone() == (100, 10)
+
+
+def test_traffic_is_summed_and_limited_to_the_two_windows(tmp_path):
+    outside = t100_rows([(2024, 1)])
+    second_carrier = t100_rows([LATEST[0]])
+    con = build(tmp_path, t100=t100_rows(EARLIER + LATEST) + outside + second_carrier)
+    assert con.execute("select count(*) from segments").fetchone() == (24,)
+    assert con.execute(
+        "select departures, passengers from segments where year=2025 and month=9"
+    ).fetchone() == (20, 1600)
+
+
+@pytest.mark.parametrize("missing", [EARLIER[3], LATEST[3]])
+def test_missing_month_is_an_error(tmp_path, missing):
+    months = [m for m in EARLIER + LATEST if m != missing]
+    with pytest.raises(ValueError, match=f"{missing[0]}-{missing[1]:02d}"):
+        build(tmp_path, t100=t100_rows(months))
+    assert not (tmp_path / "db.duckdb").exists()
+
+
+def test_missing_ontime_month_is_an_error(tmp_path):
+    with pytest.raises(ValueError, match="2026-08"):
+        build(tmp_path, ontime=[flight(m) for m in LATEST[:-1]])
+
+
+def test_missing_column_is_an_error(tmp_path):
+    rows = [{k: v for k, v in row.items() if k != "SEATS"} for row in t100_rows(EARLIER + LATEST)]
+    with pytest.raises(ValueError, match="SEATS"):
+        build(tmp_path, t100=rows)

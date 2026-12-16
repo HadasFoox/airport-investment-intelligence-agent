@@ -1,7 +1,9 @@
 """Fetch the raw public files into data/raw/.
 
-    python scripts/download.py                  # airport and runway files
-    python scripts/download.py --end 2026-08    # also the 12 on-time months ending then
+    python scripts/download.py                  # airport, runway and on-time files
+    python scripts/download.py --end 2026-08    # pick the last on-time month yourself
+
+Without --end, the last month is the latest one in the T-100 files.
 
 T-100 Segment has to be downloaded in a browser (see README).
 """
@@ -14,6 +16,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from airport_agent.config import RAW_DIR  # noqa: E402
+from airport_agent.load import latest_t100_month  # noqa: E402
 
 OURAIRPORTS = "https://davidmegginson.github.io/ourairports-data/"
 ONTIME = (
@@ -49,15 +52,21 @@ def months_ending(end: str, count: int = 12) -> list[tuple[int, int]]:
     return [(index // 12, index % 12 + 1) for index in range(last - count + 1, last + 1)]
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--end", help="last month of on-time data to fetch, as YYYY-MM")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     for name in ("airports.csv", "runways.csv"):
         fetch(OURAIRPORTS + name, RAW_DIR / name)
-    if args.end:
-        for year, month in months_ending(args.end):
+    end = args.end
+    if not end:
+        try:
+            end = "{}-{:02d}".format(*latest_t100_month(RAW_DIR))
+        except ValueError:
+            print("No T-100 files yet, so no on-time months were fetched.")
+    if end:
+        for year, month in months_ending(end):
             url = ONTIME.format(year=year, month=month)
             fetch(url, RAW_DIR / "ontime" / url.rsplit("/", 1)[1])
 
