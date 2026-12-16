@@ -1,0 +1,14 @@
+"""Every number the analysis depends on, in one place."""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RAW_DIR = ROOT / "data" / "raw"
+DB_PATH = ROOT / "data" / "airports.duckdb"
+
+MIN_PASSENGERS = 500_000  # smaller airports get figures but no score
+LONG_HAUL_MILES = 2500
+MIN_RUNWAY_FT = 5000  # airliners generally do not use shorter runways
+MODEL = "gemini-3.8-flash"
+
+AIRFIELD_WEIGHTS = {"taxi_out_min": 0.35, "nas_delay_share": 0.35, "flights_per_runway_day": 0.30}
+TERMINAL_WEIGHTS = {"growth": 0.60, "load_factor": 0.40}
