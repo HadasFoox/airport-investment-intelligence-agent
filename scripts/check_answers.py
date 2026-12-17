@@ -1,10 +1,14 @@
 """Ask the agent the benchmark questions for real and list any number in a reply the tools never gave.
 
 Needs a Gemini key in .env (never printed). Makes real Gemini calls, and OpenSky calls for live counts.
-Usage: python scripts/check_answers.py
+Usage: python scripts/check_answers.py [model name]
 """
 import json
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # so `python scripts/...` finds the app
 
 QUESTIONS = [
     "Which airports in New England are strong candidates for terminal expansion?",
@@ -33,6 +37,9 @@ def main() -> None:
     from airport_agent.agent import answer, make_client
     from airport_agent.live import LiveFeed
 
+    if len(sys.argv) > 1:
+        config.MODEL = sys.argv[1]
+    print(f"model: {config.MODEL}")
     client = make_client()
     con = duckdb.connect(str(config.DB_PATH), read_only=True)
     chats = [([], question) for question in QUESTIONS]

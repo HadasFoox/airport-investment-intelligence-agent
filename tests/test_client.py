@@ -1,5 +1,6 @@
 import pytest
 
+from airport_agent import agent, config
 from airport_agent.agent import MissingKey, api_key
 
 
@@ -15,3 +16,11 @@ def test_the_gemini_name_wins_when_several_are_set():
 def test_no_key_says_which_variable_to_set():
     with pytest.raises(MissingKey, match="GEMINI_API_KEY"):
         api_key({"GEMINI_API_KEY": "  "})
+
+
+def test_the_client_gives_up_on_a_slow_reply_instead_of_waiting_forever(monkeypatch):
+    made = {}
+    monkeypatch.setenv("GEMINI_API_KEY", "abc")
+    monkeypatch.setattr(agent.genai, "Client", lambda **kwargs: made.update(kwargs))
+    agent.make_client()
+    assert made["http_options"].timeout == config.GEMINI_TIMEOUT_SECONDS * 1000

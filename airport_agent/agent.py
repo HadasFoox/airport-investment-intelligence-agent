@@ -61,7 +61,8 @@ def api_key(environment: Mapping[str, str]) -> str:
 def make_client() -> genai.Client:
     """The Gemini client, using the key from the environment or the project's .env file."""
     load_dotenv(config.ROOT / ".env")
-    return genai.Client(api_key=api_key(os.environ))
+    return genai.Client(api_key=api_key(os.environ),
+                        http_options=types.HttpOptions(timeout=config.GEMINI_TIMEOUT_SECONDS * 1000))
 
 
 def _contents(history: list[dict], question: str) -> list[types.Content]:
