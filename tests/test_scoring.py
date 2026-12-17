@@ -44,9 +44,9 @@ def test_terminal_score_is_the_weighted_sum_of_ranks():
 def test_five_year_payoff_projects_the_yearly_growth():
     row = score_airports(frame({"A": {"passengers": 3_000_000, "growth": 0.05,
                                       "flights_per_year": 10_000, "flight_growth": 0.1}})).loc["A"]
-    assert row.growth_5y == pytest.approx(1.05**5 - 1)
-    assert row.extra_passengers_5y == pytest.approx(828_845, abs=1)
-    assert row.extra_flights_5y == pytest.approx(10_000 * (1.1**5 - 1))
+    assert row.growth_projected == pytest.approx(1.05**5 - 1)
+    assert row.extra_passengers_projected == pytest.approx(828_845, abs=1)
+    assert row.extra_flights_projected == pytest.approx(10_000 * (1.1**5 - 1))
 
 
 def test_small_airports_get_no_score_and_do_not_shift_anyone_elses_rank():
@@ -141,7 +141,7 @@ def test_a_sharp_jump_is_flagged_and_the_projection_keeps_the_actual_three_year_
     assert scored.loc["CAK", "trend_note"] == (
         "Growth jumped to 50.0% in the latest year, against 10.0% a year earlier; "
         "the score and the projection use the full three-year rate of 22.0%")
-    assert scored.loc["CAK", "growth_5y"] == pytest.approx(1.22**5 - 1)
+    assert scored.loc["CAK", "growth_projected"] == pytest.approx(1.22**5 - 1)
 
 
 @pytest.mark.parametrize("latest, before", [(0.12, 0.10), (0.03, 0.01), (0.04, 0.03)])
@@ -181,3 +181,16 @@ def test_weights_can_be_chosen_for_one_conversation_without_touching_the_default
 def test_weights_that_do_not_add_up_are_refused(weights):
     with pytest.raises(ValueError, match="weights"):
         score_airports(frame({"A": {}}), airfield_weights=weights)
+
+
+def test_the_projection_length_comes_from_the_settings(monkeypatch):
+    monkeypatch.setattr("airport_agent.scoring.PROJECTION_YEARS", 3)
+    row = score_airports(frame({"A": {"growth": 0.05}})).loc["A"]
+    assert row.growth_projected == pytest.approx(1.05**3 - 1)
+
+
+def test_the_candidate_score_threshold_comes_from_the_settings(monkeypatch):
+    rows = {"BOTH": {**HOT, "growth": 0.05}, "LOW": {**COLD}}
+    assert score_airports(frame(rows)).loc["BOTH", "is_candidate"]
+    monkeypatch.setattr("airport_agent.scoring.CANDIDATE_MIN_SCORE", 100)
+    assert not score_airports(frame(rows)).loc["BOTH", "is_candidate"]

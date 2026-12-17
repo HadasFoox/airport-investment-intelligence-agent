@@ -1,11 +1,8 @@
 """The two pressure scores, the investment candidates and the typical-airport reference."""
 import pandas as pd
 
-from airport_agent.config import (AIRFIELD_WEIGHTS, FLAT_RATIO, JUMP_MIN_GAP, JUMP_RATIO,
-                                  MIN_PASSENGERS, TERMINAL_WEIGHTS)
-
-YEARS_AHEAD = 5
-MIDDLE = 50
+from airport_agent.config import (AIRFIELD_WEIGHTS, CANDIDATE_MIN_SCORE, FLAT_RATIO, JUMP_MIN_GAP,
+                                  JUMP_RATIO, MIN_PASSENGERS, PROJECTION_YEARS, TERMINAL_WEIGHTS)
 
 INGREDIENTS = [*AIRFIELD_WEIGHTS, *TERMINAL_WEIGHTS]
 LABELS = {
@@ -84,13 +81,13 @@ def score_airports(metrics: pd.DataFrame, airfield_weights: dict[str, float] | N
     scored["no_score_reason"] = pd.Series(
         [_reason(row) for _, row in scored.iterrows()], index=scored.index, dtype=object)
 
-    scored["growth_5y"] = ((1 + scored.growth) ** YEARS_AHEAD - 1).where(scored.eligible)
-    scored["extra_passengers_5y"] = scored.passengers * scored.growth_5y
-    flight_growth_5y = ((1 + scored.flight_growth) ** YEARS_AHEAD - 1).where(scored.eligible)
-    scored["extra_flights_5y"] = scored.flights_per_year * flight_growth_5y
+    scored["growth_projected"] = ((1 + scored.growth) ** PROJECTION_YEARS - 1).where(scored.eligible)
+    scored["extra_passengers_projected"] = scored.passengers * scored.growth_projected
+    flight_growth_projected = ((1 + scored.flight_growth) ** PROJECTION_YEARS - 1).where(scored.eligible)
+    scored["extra_flights_projected"] = scored.flights_per_year * flight_growth_projected
 
-    airfield_high = scored.airfield_score > MIDDLE
-    terminal_high = scored.terminal_score > MIDDLE
+    airfield_high = scored.airfield_score > CANDIDATE_MIN_SCORE
+    terminal_high = scored.terminal_score > CANDIDATE_MIN_SCORE
     scored["is_candidate"] = scored.eligible & (scored.growth > 0) & airfield_high & terminal_high
     scored["trend_note"] = pd.Series(
         [_trend_note(row) for _, row in scored.iterrows()], index=scored.index, dtype=object)
@@ -102,17 +99,17 @@ def rank_candidates(scored: pd.DataFrame, codes: list[str] | None = None) -> pd.
     candidates = scored[scored.is_candidate]
     if codes is not None:
         candidates = candidates[candidates.index.isin(codes)]
-    return candidates.sort_values("extra_passengers_5y", ascending=False)
+    return candidates.sort_values("extra_passengers_projected", ascending=False)
 
 
 def partial_candidates(scored: pd.DataFrame, codes: list[str] | None = None) -> pd.DataFrame:
     """Airports that are growing and look under pressure on the score they do have,
     but lack data for the other one. Listed apart from the candidates, never mixed in."""
     partial = scored[scored.eligible & scored.no_score_reason.notna() & (scored.growth > 0)
-                     & ((scored.airfield_score > MIDDLE) | (scored.terminal_score > MIDDLE))]
+                     & ((scored.airfield_score > CANDIDATE_MIN_SCORE) | (scored.terminal_score > CANDIDATE_MIN_SCORE))]
     if codes is not None:
         partial = partial[partial.index.isin(codes)]
-    return partial.sort_values("extra_passengers_5y", ascending=False)
+    return partial.sort_values("extra_passengers_projected", ascending=False)
 
 
 def typical(scored: pd.DataFrame) -> dict[str, float]:
