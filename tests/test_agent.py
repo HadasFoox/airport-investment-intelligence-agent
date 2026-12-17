@@ -142,7 +142,7 @@ def test_the_answer_must_open_with_a_direct_verdict_then_explain_it_without_repe
     client = FakeClient()
     answer(client, con, LiveFeed(), [], "Hello")
     prompt = client.requests[0]["config"].system_instruction.lower()
-    for rule in ("direct answer", "bullet", "what it means", "shown under your answer", "250 words"):
+    for rule in ("direct answer", "bullet", "what it means", "shown under your answer", "180 words"):
         assert rule in prompt
 
 
@@ -212,3 +212,12 @@ def test_transcription_uses_the_backup_and_reports_failure():
     assert transcribe(flaky, b"sound", health=ModelHealth()) == "Hello"
     assert models_asked(flaky) == [config.MODEL, config.FALLBACK_MODEL]
     assert transcribe(FakeClient(error=api_error(503)), b"sound", health=ModelHealth()) is None
+
+
+@pytest.mark.parametrize("rule", [
+    "name every airport the result lists", "never say there is an urgent or proven need",
+    "my estimate is", "including \"why\" questions", "also_worth_checking\")"])
+def test_the_instructions_close_the_gaps_seen_in_real_answers(con, requests_made, rule):
+    client = FakeClient()
+    answer(client, con, LiveFeed(), [], "Hello")
+    assert rule in client.requests[0]["config"].system_instruction.lower()
