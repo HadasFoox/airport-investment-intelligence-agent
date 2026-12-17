@@ -110,3 +110,19 @@ def test_one_failing_airport_does_not_hide_the_others(monkeypatch):
     monkeypatch.setattr(live.requests, "get", fake_get)
     result = LiveFeed().status({"SFO": (37.62, -122.38), "LAX": (33.94, -118.41)})
     assert result["SFO"]["available"] is True and result["LAX"]["available"] is False
+
+
+@pytest.mark.parametrize("failure", [requests.Timeout("slow"), FakeResponse(status=429), FakeResponse(status=403)])
+def test_after_a_connection_or_quota_failure_the_rest_of_the_lookup_is_not_attempted(monkeypatch, failure):
+    attempts = []
+
+    def fake_get(*a, **k):
+        attempts.append(1)
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+    monkeypatch.setattr(live.requests, "get", fake_get)
+    places = {"SFO": (37.62, -122.38), "LAX": (33.94, -118.41), "BOS": (42.36, -71.01)}
+    result = LiveFeed().status(places)
+    assert len(attempts) == 1
+    assert all(not value["available"] for value in result.values()) and set(result) == set(places)
