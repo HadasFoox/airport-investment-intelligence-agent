@@ -138,11 +138,12 @@ def test_evidence_from_the_failed_attempt_is_not_kept(con, requests_made):
     assert [record["title"] for record in evidence] == ["Airport profile: SFO"]
 
 
-def test_the_answer_must_open_with_a_direct_verdict_and_stay_short(con, requests_made):
+def test_the_answer_must_open_with_a_direct_verdict_then_explain_it_without_repeating_the_panel(con, requests_made):
     client = FakeClient()
     answer(client, con, LiveFeed(), [], "Hello")
     prompt = client.requests[0]["config"].system_instruction.lower()
-    assert "direct answer" in prompt and "200 words" in prompt
+    for rule in ("direct answer", "bullet", "what it means", "shown under your answer", "250 words"):
+        assert rule in prompt
 
 
 def models_asked(client):

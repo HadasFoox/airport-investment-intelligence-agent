@@ -17,9 +17,9 @@ PARTIAL_MAX_MISSING = 1  # an airport lacking more ingredients than this is neve
 LIVE_MAX_AGE_MIN = 30  # live data older than this is fetched again
 LIVE_BOX_DEGREES = 0.25  # half-width of the area searched around an airport
 GEMINI_TIMEOUT_SECONDS = 30  # per request; without it a stalled reply hangs the chat
-MODEL = "gemini-3.8-flash"
+MODEL = "gemini-3.5-flash-lite"  # the larger Flash models timed out or hit rate limits in testing
 MAIN_MODEL_REST_MIN = 10  # after the main model fails, go straight to the backup for this long
-FALLBACK_MODEL = "gemini-3.5-flash-lite"  # used when the main model is busy, slow or unavailable
+FALLBACK_MODEL = "gemini-3.1-flash-lite"  # used when the main model is busy, slow or unavailable
 
 AIRFIELD_WEIGHTS = {"taxi_out_min": 0.35, "nas_delay_share": 0.35, "flights_per_runway_day": 0.30}
 TERMINAL_WEIGHTS = {"growth": 0.60, "load_factor": 0.40}

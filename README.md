@@ -34,8 +34,8 @@ Under each answer, **How we got this** shows the figures, sources and caveats.
 
 ## If answers are slow or fail
 
-The app uses Gemini 3.8 Flash and switches to Gemini 3.5 Flash Lite when the first is busy or out of quota.
-The first answer can then take 30 seconds or more. If both are busy, ask again in a minute.
+Answers usually take around 10 seconds. The app uses Gemini 3.5 Flash Lite and switches to Gemini 3.1 Flash Lite
+when the first is busy or out of quota. If both are, ask again in a minute.
 Both model names are in `airport_agent/config.py`.
 
 ## Tests

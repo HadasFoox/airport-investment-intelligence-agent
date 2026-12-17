@@ -76,7 +76,7 @@ At SNA, DCA, LGA and JFK, rules restrict flights, so demand may not turn into tr
 
 **What the guardrails do not guarantee.** These rules are instructions, not enforcement. The number check confirms a figure exists, not that it is attached to the right airport. In testing the model once stated a "may be limited" as a certainty; the instructions were tightened.
 
-**Models.** Gemini 3.8 Flash, with 3.5 Flash Lite as a backup when the first is busy or slow. The backup keeps the service answering, at some cost in writing quality. In testing, the main model often timed out or hit its rate limit, and occasionally both were unavailable at once.
+**Models.** Gemini 3.5 Flash Lite, with 3.1 Flash Lite as a backup. The larger Flash models (3.5 to 3.8) failed every attempt in a timed comparison, with server timeouts or rate limits, so the lighter models were chosen for reliability. In side-by-side runs the backup was weaker: it sometimes overstated a finding or reused earlier figures without looking them up again. With a paid quota, a larger model is one setting away.
 
 **AI in development.** The code was written with an AI coding assistant (Claude Code). The scoring rules and design decisions were reviewed and decided by me.
 
