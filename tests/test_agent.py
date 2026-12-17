@@ -5,7 +5,8 @@ import pytest
 from google.genai import errors
 
 from airport_agent import config
-from airport_agent.agent import APOLOGY, answer
+from airport_agent import agent
+from airport_agent.agent import APOLOGY, ModelHealth, answer
 from airport_agent.live import LiveFeed
 
 
@@ -141,3 +142,49 @@ def test_the_answer_must_open_with_a_direct_verdict_and_stay_short(con, requests
     answer(client, con, LiveFeed(), [], "Hello")
     prompt = client.requests[0]["config"].system_instruction.lower()
     assert "direct answer" in prompt and "200 words" in prompt
+
+
+def models_asked(client):
+    return [request["model"] for request in client.requests]
+
+
+def test_after_the_main_model_fails_the_next_questions_go_straight_to_the_backup(con, requests_made):
+    now = [1000.0]
+    health = ModelHealth(clock=lambda: now[0])
+    answer(FlakyClient(api_error(504)), con, LiveFeed(), [], "First", health=health)
+    soon = FakeClient()
+    now[0] += 9 * 60
+    answer(soon, con, LiveFeed(), [], "Second", health=health)
+    assert models_asked(soon) == [config.FALLBACK_MODEL]
+    later = FakeClient()
+    now[0] += 2 * 60
+    answer(later, con, LiveFeed(), [], "Third", health=health)
+    assert models_asked(later) == [config.MODEL]
+
+
+def test_while_resting_the_main_model_is_still_tried_if_the_backup_fails(con, requests_made):
+    health = ModelHealth()
+    answer(FlakyClient(api_error(503)), con, LiveFeed(), [], "First", health=health)
+    client = FlakyClient(api_error(503), text="Main is back.")
+    reply, _, _ = answer(client, con, LiveFeed(), [], "Second", health=health)
+    assert reply == "Main is back." and models_asked(client) == [config.FALLBACK_MODEL, config.MODEL]
+
+
+def test_an_account_problem_does_not_rest_the_main_model(con, requests_made):
+    health = ModelHealth()
+    answer(FlakyClient(api_error(402)), con, LiveFeed(), [], "First", health=health)
+    client = FakeClient()
+    answer(client, con, LiveFeed(), [], "Second", health=health)
+    assert models_asked(client) == [config.MODEL]
+
+
+def test_the_answer_must_not_overstate_what_the_data_says(con, requests_made):
+    client = FakeClient()
+    answer(client, con, LiveFeed(), [], "Hello")
+    prompt = client.requests[0]["config"].system_instruction.lower()
+    assert "may" in prompt and "could" in prompt and "close to typical" in prompt
+
+
+@pytest.fixture(autouse=True)
+def fresh_model_health(monkeypatch):
+    monkeypatch.setattr(agent, "HEALTH", ModelHealth())

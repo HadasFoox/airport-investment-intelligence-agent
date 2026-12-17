@@ -1,6 +1,7 @@
 """One question in, one answer out: Gemini picks the tools, the tools do the numbers."""
 import logging
 import os
+import time
 from collections.abc import Mapping
 
 import duckdb
@@ -35,6 +36,8 @@ Describe the data instead, for example "US government flight data through Septem
 - Say which period the figures cover. Include, briefly and in your own words, the caveats in the results that \
 matter for the question. When you talk about scores, say they compare airports with each other and are not a \
 measure of capacity.
+- Do not overstate. Where a result says something may or could happen, keep "may" or "could". Do not call a \
+score or figure high or low when it is close to typical; say it is close to typical.
 - When a result carries a note about a dip, a flattening or a sharp jump in the latest year, say so next to \
 that airport. When an airport has no score, say why.
 - If a result lists airports under also_worth_checking, mention them separately and say their data is \
@@ -76,8 +79,27 @@ def _contents(history: list[dict], question: str) -> list[types.Content]:
     return [types.Content(role=turn["role"], parts=[types.Part.from_text(text=turn["text"])]) for turn in turns]
 
 
+class ModelHealth:
+    """Remembers that the main model just failed, so the next questions do not wait for it again."""
+
+    def __init__(self, clock=time.time):
+        self.clock = clock
+        self._rest_until = 0.0
+
+    def failed(self) -> None:
+        self._rest_until = self.clock() + config.MAIN_MODEL_REST_MIN * 60
+
+    def order(self) -> tuple[str, str]:
+        if self.clock() < self._rest_until:
+            return config.FALLBACK_MODEL, config.MODEL
+        return config.MODEL, config.FALLBACK_MODEL
+
+
+HEALTH = ModelHealth()  # shared by all conversations: an outage affects them all
+
+
 def answer(client, con: duckdb.DuckDBPyConnection, live: LiveFeed, history: list[dict],
-           question: str) -> tuple[str, list[dict], list[dict]]:
+           question: str, health: ModelHealth | None = None) -> tuple[str, list[dict], list[dict]]:
     """The reply, the history including this turn, and the evidence the tools gathered.
 
     The history holds only questions and answers, so a follow-up looks its figures up again.
@@ -90,7 +112,8 @@ def answer(client, con: duckdb.DuckDBPyConnection, live: LiveFeed, history: list
         tools=make_tools(con, evidence, live),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(maximum_remote_calls=MAX_TOOL_CALLS))
     contents = _contents(history, question)
-    for model in (config.MODEL, config.FALLBACK_MODEL):
+    health = health or HEALTH
+    for model in health.order():
         evidence.clear()  # a failed attempt may have used tools before it failed
         try:
             response = client.models.generate_content(model=model, contents=contents, config=settings)
@@ -99,6 +122,8 @@ def answer(client, con: duckdb.DuckDBPyConnection, live: LiveFeed, history: list
             log.warning("%s did not answer: %s %s", model, type(problem).__name__, getattr(problem, "code", ""))
             if getattr(problem, "code", None) in ACCOUNT_PROBLEMS:
                 return APOLOGY, history, []
+            if model == config.MODEL:
+                health.failed()
     else:
         return APOLOGY, history, []
     reply = (response.text or "").strip()
