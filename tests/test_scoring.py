@@ -220,8 +220,8 @@ def test_a_listed_airport_needs_the_scores_it_has_to_be_high():
 
 def test_a_listed_airport_must_rank_among_the_results_being_shown():
     rows = {f"BIG{i}": {**HOT, "passengers": 50_000_000 - i * 1_000_000, "growth": 0.10} for i in range(3)}
-    rows["SMALL_GAP"] = {**_missing("taxi_out_min"), "growth": 0.09, "load_factor": 0.9, "passengers": 600_000}
-    rows["BIG_GAP"] = {**_missing("taxi_out_min"), "growth": 0.09, "load_factor": 0.9, "passengers": 90_000_000}
+    rows["SMALL_GAP"] = {**_missing("taxi_out_min"), "growth": 0.10, "load_factor": 0.9, "passengers": 600_000}
+    rows["BIG_GAP"] = {**_missing("taxi_out_min"), "growth": 0.10, "load_factor": 0.9, "passengers": 90_000_000}
     rows["LOW"] = {**COLD}
     scored = score_airports(frame(rows))
     assert len(rank_candidates(scored)) == 3
