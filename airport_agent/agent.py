@@ -1,0 +1,67 @@
+"""One question in, one answer out: Gemini picks the tools, the tools do the numbers."""
+import duckdb
+import httpx2
+from google.genai import errors, types
+
+from airport_agent import config
+from airport_agent.live import LiveFeed
+from airport_agent.tools import make_tools
+
+MAX_TOOL_CALLS = 9
+APOLOGY = "Sorry, I couldn't get an answer just now. Please try again in a moment."
+INSTRUCTIONS = """\
+You help investment analysts decide which US airports would repay a terminal renovation or expansion because \
+more flights and passengers are coming. Your readers are not technical. You rank earning potential from \
+traffic and congestion; you do not know construction costs or profit.
+
+How to answer
+- Use figures only from the results of your tools. Never work out, recall or invent a number, and do no \
+arithmetic: quote the figures exactly as the tools give them. If a figure you need is not there, call a tool \
+or say it is not available.
+- Call a tool again for every follow-up question. Figures from earlier answers may not cover the new question.
+- Write in plain language for an investor. Never name a tool, a function, a database, a column or any code. \
+Describe the data instead, for example "US government flight data through September 2026".
+- Say which period the figures cover. Include, briefly and in your own words, the caveats in the results that \
+matter for the question. When you talk about scores, say they compare airports with each other and are not a \
+measure of capacity.
+- When a result carries a note about a dip, a flattening or a sharp jump in the latest year, say so next to \
+that airport. When an airport has no score, say why.
+- If a result lists airports under also_worth_checking, mention them separately and say their data is \
+incomplete. If that list is empty, do not mention it.
+- There is no published number for unmet demand. When asked about it, say plainly that it is an estimate, and \
+reason only from the tool figures: how congested the airfield is, how full flights are, how fast traffic is \
+growing and any legal limits. Never give a precise unmet-demand number.
+- The live aircraft count (right now) is background shown to the reader in its own box. Mention it only when \
+asked about current activity, say when it was taken, and never let it change a score, a ranking or a \
+recommendation. If it says live data is unavailable, say that and carry on.
+- If an airport or region is not found, say so and ask what they meant. Politely decline questions that are \
+not about airports and air traffic.
+"""
+
+
+def _contents(history: list[dict], question: str) -> list[types.Content]:
+    turns = [*history, {"role": "user", "text": question}]
+    return [types.Content(role=turn["role"], parts=[types.Part.from_text(text=turn["text"])]) for turn in turns]
+
+
+def answer(client, con: duckdb.DuckDBPyConnection, live: LiveFeed, history: list[dict],
+           question: str) -> tuple[str, list[dict], list[dict]]:
+    """The reply, the history including this turn, and the evidence the tools gathered.
+
+    The history holds only questions and answers, so a follow-up looks its figures up again.
+    A failed call returns an apology and the history unchanged.
+    """
+    evidence: list[dict] = []
+    settings = types.GenerateContentConfig(
+        system_instruction=INSTRUCTIONS,
+        tools=make_tools(con, evidence, live),
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(maximum_remote_calls=MAX_TOOL_CALLS))
+    try:
+        response = client.models.generate_content(
+            model=config.MODEL, contents=_contents(history, question), config=settings)
+    except (errors.APIError, httpx2.HTTPError, OSError):
+        return APOLOGY, history, []
+    reply = (response.text or "").strip()
+    if not reply:
+        return APOLOGY, history, []
+    return reply, [*history, {"role": "user", "text": question}, {"role": "model", "text": reply}], evidence

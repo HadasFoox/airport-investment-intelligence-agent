@@ -1,5 +1,6 @@
 duckdb==2.0.1
 google-genai==3.11.0
+httpx2==2.18.1
 pandas==3.1.2
 pytest==9.2.0
 python-dotenv==1.2.4
