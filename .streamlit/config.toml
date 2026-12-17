@@ -1,0 +1,5 @@
+[server]
+address = "localhost"  # only this computer can reach the app, which uses your AI key
+
+[browser]
+gatherUsageStats = false
