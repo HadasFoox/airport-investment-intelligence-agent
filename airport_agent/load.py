@@ -134,8 +134,12 @@ def _airports(raw_dir: Path) -> pd.DataFrame:
     })
 
 
-def build_database(raw_dir: Path, db_path: Path) -> None:
-    """Build the database. Nothing is written unless every input is complete."""
+def build_database(raw_dir: Path, db_path: Path) -> list[tuple[str, int]]:
+    """Build the database. Nothing is written unless every input is complete.
+
+    Returns the codes in the traffic data that match no airport, with their
+    passengers in the latest 12 months, largest first.
+    """
     segments, latest = _segments(raw_dir)
     tables = {"airports": _airports(raw_dir), "segments": segments,
               "ontime": _ontime(raw_dir, latest)}
@@ -149,3 +153,10 @@ def build_database(raw_dir: Path, db_path: Path) -> None:
             con.execute(f"create table {name} as select * from frame")
             con.unregister("frame")
     partial.replace(db_path)
+
+    known = set(tables["airports"].code)
+    recent = segments[(segments.year * 12 + segments.month - 1).isin(latest)]
+    traffic = pd.concat([recent.groupby("origin").passengers.sum(),
+                         recent.groupby("dest").passengers.sum()]).groupby(level=0).sum()
+    unmatched = traffic[~traffic.index.isin(known)].sort_values(ascending=False)
+    return [(code, int(passengers)) for code, passengers in unmatched.items()]

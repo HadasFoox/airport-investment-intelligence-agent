@@ -106,3 +106,13 @@ def test_missing_column_is_an_error(tmp_path):
     rows = [{k: v for k, v in row.items() if k != "SEATS"} for row in t100_rows(EARLIER + LATEST)]
     with pytest.raises(ValueError, match="SEATS"):
         build(tmp_path, t100=rows)
+
+
+def test_codes_without_a_match_are_reported_largest_first(tmp_path):
+    unknown = [{**row, "ORIGIN": "ZZZ", "PASSENGERS": 5000} for row in t100_rows(LATEST)]
+    unknown += [{**row, "DEST": "YYY", "PASSENGERS": 100} for row in t100_rows(LATEST)]
+    write_raw(tmp_path / "raw", t100=t100_rows(EARLIER + LATEST) + unknown)
+
+    unmatched = build_database(tmp_path / "raw", tmp_path / "db.duckdb")
+
+    assert unmatched == [("ZZZ", 60000), ("YYY", 1200)]
