@@ -7,6 +7,7 @@ import duckdb
 import pandas as pd
 
 from airport_agent.config import BTS_CODE_ALIASES, CODE_OVERRIDES, MIN_RUNWAY_FT
+from airport_agent.metrics import airport_metrics, latest_window
 
 T100_COLUMNS = ["YEAR", "MONTH", "ORIGIN", "DEST", "CLASS",
                 "DEPARTURES_PERFORMED", "SEATS", "PASSENGERS", "DISTANCE"]
@@ -76,14 +77,16 @@ def _require(found: set[int], wanted: range, source: str) -> None:
 
 
 def _segments(raw_dir: Path) -> tuple[pd.DataFrame, range]:
-    """Traffic for the latest 12 months and the same months three years earlier."""
+    """Traffic for the latest 12 months, the 12 before them and the same months three years earlier."""
     frame = _read_t100(raw_dir)
     index = frame.YEAR * 12 + frame.MONTH - 1
     latest = range(int(index.max()) - 11, int(index.max()) + 1)
+    year_ago = range(latest.start - 12, latest.stop - 12)
     earlier = range(latest.start - 36, latest.stop - 36)
-    _require(set(index), earlier, "T-100")
-    _require(set(index), latest, "T-100")
-    frame = frame[index.isin(latest) | index.isin(earlier)]
+    windows = (earlier, year_ago, latest)
+    for window in windows:
+        _require(set(index), window, "T-100")
+    frame = frame[index.isin(latest) | index.isin(year_ago) | index.isin(earlier)]
     frame = frame.rename(columns={"DEPARTURES_PERFORMED": "departures"}).rename(columns=str.lower)
     return frame, latest
 
@@ -155,6 +158,14 @@ def build_database(raw_dir: Path, db_path: Path) -> list[tuple[str, int]]:
             con.register("frame", frame)
             con.execute(f"create table {name} as select * from frame")
             con.unregister("frame")
+        # The figures per airport only change when the data does, so they are saved here.
+        metrics = airport_metrics(con).reset_index()
+        con.register("metrics", metrics)
+        con.execute("create table airport_metrics as select * from metrics")
+        year, month = latest_window(con)
+        con.execute("create table build_info(key varchar, value varchar)")
+        con.executemany("insert into build_info values (?, ?)", [
+            ("data_through", f"{year}-{month:02d}"), ("min_runway_ft", str(MIN_RUNWAY_FT))])
     partial.replace(db_path)
 
     known = set(tables["airports"].code)

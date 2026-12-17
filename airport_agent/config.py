@@ -6,8 +6,13 @@ RAW_DIR = ROOT / "data" / "raw"
 DB_PATH = ROOT / "data" / "airports.duckdb"
 
 MIN_PASSENGERS = 500_000  # smaller airports get figures but no score
+PROJECTION_YEARS = 5  # how far ahead the extra passengers and flights are projected
+CANDIDATE_MIN_SCORE = 50  # a candidate needs both scores above this
 LONG_HAUL_MILES = 2500
 MIN_RUNWAY_FT = 5000  # airliners generally do not use shorter runways
+FLAT_RATIO = 1 / 3  # latest-year growth below this share of the 3-year yearly rate counts as flattening
+JUMP_RATIO = 2  # a latest year growing over twice the earlier rate, by at least JUMP_MIN_GAP, is a sharp jump
+JUMP_MIN_GAP = 0.05
 MODEL = "gemini-3.8-flash"
 
 AIRFIELD_WEIGHTS = {"taxi_out_min": 0.35, "nas_delay_share": 0.35, "flights_per_runway_day": 0.30}

@@ -1,0 +1,34 @@
+"""Build a tiny in-memory database for tests."""
+import duckdb
+
+LATEST = [(2025, m) for m in range(10, 13)] + [(2026, m) for m in range(1, 10)]
+YEAR_AGO = [(year - 1, month) for year, month in LATEST]
+EARLIER = [(year - 3, month) for year, month in LATEST]
+
+
+def new_db() -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect(":memory:")
+    con.execute("""create table airports(code varchar, name varchar, city varchar, state varchar,
+        country varchar, latitude double, longitude double, open_runways integer)""")
+    con.execute("""create table segments(year integer, month integer, origin varchar, dest varchar,
+        class varchar, distance double, departures double, seats double, passengers double)""")
+    con.execute("""create table ontime(year integer, month integer, airport varchar,
+        taxi_out_total double, taxi_out_flights double, arrivals double, nas_late_arrivals double)""")
+    return con
+
+
+def airport(con, code, country="US", state="MA", runways=2, name=None):
+    con.execute("insert into airports values (?, ?, 'City', ?, ?, 0, 0, ?)",
+                [code, name or code, state, country, runways])
+
+
+def traffic(con, origin, dest, months=LATEST, cls="F", dep=10, seats=1000, pax=800, dist=300):
+    for year, month in months:
+        con.execute("insert into segments values (?,?,?,?,?,?,?,?,?)",
+                    [year, month, origin, dest, cls, dist, dep, seats, pax])
+
+
+def ontime(con, code, months=LATEST, taxi_total=100, taxi_flights=10, arrivals=10, nas_late=2):
+    for year, month in months:
+        con.execute("insert into ontime values (?,?,?,?,?,?,?)",
+                    [year, month, code, taxi_total, taxi_flights, arrivals, nas_late])
