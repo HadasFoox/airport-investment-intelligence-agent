@@ -1,0 +1,229 @@
+"""The five tools Gemini can call. Each does its own arithmetic from the stored figures and
+returns plain-language figures, so the model only chooses a tool and explains the result."""
+import calendar
+import json
+
+import duckdb
+import pandas as pd
+
+from airport_agent import config
+from airport_agent.airports import REGIONS, codes_in_region, resolve_code
+from airport_agent.live import LiveFeed
+from airport_agent.metrics import build_info, route_mix, stored_metrics
+from airport_agent.scoring import (INGREDIENTS, LABELS, partial_candidates, rank_candidates,
+                                   score_airports, typical)
+
+MAX_LIMIT = 10
+SOURCES = ["Passenger and flight counts: US Bureau of Transportation Statistics (T-100)",
+           "Taxi-out times and delays: US Bureau of Transportation Statistics (on-time performance)",
+           "Runways: OurAirports"]
+LEGAL_LIMITS = {
+    "SNA": "SNA: a local agreement limits its flights and passengers, so growth here may be capped by that "
+           "agreement rather than by space.",
+    "DCA": "DCA: federal rules limit its flights and how far they may travel, so demand cannot simply be "
+           "turned into more flights.",
+    "LGA": "LGA: the FAA limits how many flights may use this airport, so growth here may be capped by "
+           "regulation rather than by space.",
+    "JFK": "JFK: flight numbers here are tightly managed by regulators, so growth may be capped by "
+           "regulation rather than by space.",
+}
+SCORE_CAVEATS = [
+    "Scores compare airports with each other; they are an index, not a measure of how full an airport is.",
+    "Terminal pressure is the weaker score: there is no data on gates or floor space, so it rests on "
+    "passenger growth and how full flights are.",
+    "Taxi-out and delay figures cover US domestic flights by the airlines that report them.",
+    f"The extra-passengers figure repeats the last three years of growth for {config.PROJECTION_YEARS} "
+    "years; it is a projection, not a forecast, and it ignores building costs.",
+]
+LIVE_CAVEAT = ("Right-now aircraft counts come from volunteer-run receivers and can undercount; "
+               "they never change a score or ranking.")
+GROWTH = "Passenger growth per year (3-year average)"
+EXTRA = f"Extra passengers a year after {config.PROJECTION_YEARS} years (projection)"
+AIRFIELD, TERMINAL = "Airfield pressure score (0-100)", "Terminal pressure score (0-100)"
+
+
+def _pct(x: float) -> str:
+    return f"{x:.1%}"
+
+
+# (column, plain-language label, formatter)
+FIELDS = [
+    ("passengers", "Passengers a year", lambda x: f"{x:,.0f}"),
+    ("growth", GROWTH, _pct),
+    ("latest_year_growth", "Passenger growth in the latest year", _pct),
+    ("load_factor", "Share of seats filled", _pct),
+    ("taxi_out_min", "Average taxi-out time (minutes)", lambda x: f"{x:.1f}"),
+    ("nas_delay_share", "Arrivals delayed by the air traffic system", _pct),
+    ("flights_per_runway_day", "Flights per runway per day", lambda x: f"{x:,.0f}"),
+    ("open_runways", "Runways counted", lambda x: f"{x:.0f}"),
+    ("airfield_score", AIRFIELD, lambda x: f"{x:.0f}"),
+    ("terminal_score", TERMINAL, lambda x: f"{x:.0f}"),
+    ("extra_passengers_projected", EXTRA, lambda x: f"{x:,.0f}"),
+]
+
+
+def _months(text: str) -> str:
+    year, month = text.split("-")
+    return f"{calendar.month_name[int(month)]} {year}"
+
+
+def _figures(code: str, row: pd.Series) -> dict:
+    out = {"airport": code, "name": row["name"]}
+    for column, label, fmt in FIELDS:
+        if column in row and not pd.isna(row[column]):
+            out[label] = fmt(row[column])
+    if not row.eligible:
+        out["Why there is no score"] = row.no_score_reason
+    else:
+        for column, word in (("airfield_score", "airfield"), ("terminal_score", "terminal")):
+            if pd.isna(row[column]):
+                out[f"Why there is no {word} score"] = row.no_score_reason
+    if isinstance(row.trend_note, str):
+        out["Note"] = row.trend_note
+    return out
+
+
+def _typical_row(scored: pd.DataFrame) -> dict:
+    middle = typical(scored)
+    out = {"airport": "Typical airport", "name": f"Median of the {int(scored.eligible.sum())} airports compared"}
+    for column, label, fmt in FIELDS:
+        if column in middle and not pd.isna(middle[column]):
+            out[label] = fmt(middle[column])
+    return out
+
+
+def make_tools(con: duckdb.DuckDBPyConnection, evidence: list[dict], live: LiveFeed,
+               airfield_weights: dict[str, float] | None = None,
+               terminal_weights: dict[str, float] | None = None,
+               scored: pd.DataFrame | None = None) -> list:
+    """The tools for one conversation. Scores are worked out once here, from the stored figures."""
+    if scored is None:
+        scored = score_airports(stored_metrics(con), airfield_weights, terminal_weights)
+    period = f"Data through {_months(build_info(con)['data_through'])} (latest 12 months)"
+
+    def right_now(codes: list[str]) -> dict[str, dict]:
+        places = {}
+        for code in codes:
+            row = con.execute("select latitude, longitude from airports where code = ?", [code]).fetchone()
+            if row:
+                places[code] = (row[0], row[1])
+        shown = {}
+        for code, status in live.status(places).items():
+            shown[code] = ({k: status[k] for k in ("available", "as_of", "aircraft", "on_ground", "airborne")}
+                           if status["available"] else {"available": False, "note": "live data unavailable"})
+        return shown
+
+    def finish(title: str, figures: list[dict], caveats: list[str], codes_live: list[str] | None = None,
+               period_text: str | None = None, live_known: dict[str, dict] | None = None, **extra) -> str:
+        record = {"title": title, "figures": figures, "sources": SOURCES, "period": period_text or period,
+                  "caveats": caveats, **extra}
+        if codes_live or live_known:
+            record["right_now"] = live_known if live_known is not None else right_now(codes_live)
+            record["caveats"] = [*caveats, LIVE_CAVEAT]
+        evidence.append(record)
+        return json.dumps(record)
+
+    def failure(message: str) -> str:
+        return json.dumps({"error": message})
+
+    def known(text: str) -> str | None:
+        code = resolve_code(con, text)
+        return code if code in scored.index else None
+
+    def top_candidates(region: str, limit: int = 5) -> str:
+        """Find the airports with the strongest case for terminal expansion in a region.
+
+        Args:
+            region: 'new_england', 'us' for the whole country, or a two-letter state code such as 'MA'.
+            limit: How many airports to return, at most 10.
+        """
+        try:
+            codes = codes_in_region(con, region)
+        except ValueError as problem:
+            return failure(str(problem))
+        limit = max(1, min(int(limit), MAX_LIMIT))
+        title = f"Strongest expansion candidates: {region}"
+        if not codes:
+            return finish(title, [], [f"No airports were found in {region}."])
+        chosen = rank_candidates(scored, codes).head(limit)
+        also = partial_candidates(scored, codes, limit)
+        if chosen.empty:
+            return finish(title, [], [
+                f"No airport in {region} is both growing and above 50 on both pressure scores, "
+                "so none is a candidate."], also_worth_checking=[_figures(c, r) for c, r in also.iterrows()])
+        figures = [_figures(code, row) for code, row in chosen.iterrows()] + [_typical_row(scored)]
+        return finish(title, figures, SCORE_CAVEATS, list(chosen.index),
+                      also_worth_checking=[_figures(code, row) for code, row in also.iterrows()])
+
+    def compare_airports(codes: list[str]) -> str:
+        """Compare airports side by side on traffic, growth, delays and the two pressure scores.
+
+        Args:
+            codes: Airport codes or names, such as ['LAX', 'Santa Ana'].
+        """
+        found, missing = [], []
+        for text in codes:
+            code = known(text)
+            if code is None:
+                missing.append(text)
+            elif code not in found:
+                found.append(code)
+        if not found:
+            return failure(f"None of these airports were found: {', '.join(codes)}")
+        figures = [_figures(code, scored.loc[code]) for code in found] + [_typical_row(scored)]
+        caveats = [*SCORE_CAVEATS, *(LEGAL_LIMITS[c] for c in found if c in LEGAL_LIMITS)]
+        if missing:
+            caveats.append(f"Not found, so left out: {', '.join(missing)}.")
+        return finish("Airport comparison: " + ", ".join(found), figures, caveats, found, not_found=missing)
+
+    def airport_profile(code: str) -> str:
+        """Show one airport's traffic, growth, delays and pressure scores, with the typical airport for reference.
+
+        Args:
+            code: An airport code or name, such as 'SFO' or 'Boston'.
+        """
+        found = known(code)
+        if found is None:
+            return failure(f"No airport was found for {code!r}.")
+        caveats = [*SCORE_CAVEATS, *([LEGAL_LIMITS[found]] if found in LEGAL_LIMITS else [])]
+        figures = [_figures(found, scored.loc[found]), _typical_row(scored)]
+        return finish(f"Airport profile: {found}", figures, caveats, [found])
+
+    def route_mix_for(code: str) -> str:
+        """Show how an airport's departures split between short and long haul and domestic and international.
+
+        Args:
+            code: An airport code or name, such as 'ANC' or 'Anchorage'.
+        """
+        found = known(code)
+        if found is None:
+            return failure(f"No airport was found for {code!r}.")
+        mix = route_mix(con, found)
+        row = {"airport": found, "name": scored.loc[found, "name"],
+               "Long haul means": f"more than {config.LONG_HAUL_MILES:,} miles"}
+        for key, label in (("passenger_flights", "passenger flights"), ("all_flights", "all flights")):
+            part = mix[key]
+            if part["departures"]:
+                row[f"Departures a year, {label}"] = f"{part['departures']:,.0f}"
+                row[f"Long-haul share of {label}"] = _pct(part["long_haul_share"])
+                row[f"International share of {label}"] = _pct(part["international_share"])
+        caveats = ["'All flights' includes cargo flights, which can be a large part of the total at some "
+                   "airports; 'passenger flights' leaves them out.",
+                   "Distances are measured between airports, not along the route flown."]
+        return finish(f"Route mix: {found}", [row], caveats, [found])
+
+    def current_activity(code: str) -> str:
+        """Show the aircraft around an airport right now: how many, and how many are on the ground.
+
+        Args:
+            code: An airport code or name, such as 'SFO'.
+        """
+        found = known(code)
+        if found is None:
+            return failure(f"No airport was found for {code!r}.")
+        status = right_now([found])[found]
+        text = f"Live snapshot as of {status['as_of']}" if status["available"] else "Live data unavailable"
+        return finish(f"Right now at {found}", [{"airport": found, "name": scored.loc[found, "name"]}],
+                      [], period_text=text, live_known={found: status})
+
+    return [top_candidates, compare_airports, airport_profile, route_mix_for, current_activity]
