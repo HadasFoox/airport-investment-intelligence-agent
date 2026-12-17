@@ -16,8 +16,9 @@ JUMP_MIN_GAP = 0.05
 PARTIAL_MAX_MISSING = 1  # an airport lacking more ingredients than this is never listed as worth checking
 LIVE_MAX_AGE_MIN = 30  # live data older than this is fetched again
 LIVE_BOX_DEGREES = 0.25  # half-width of the area searched around an airport
-GEMINI_TIMEOUT_SECONDS = 60  # per request; without it a stalled reply hangs the chat
+GEMINI_TIMEOUT_SECONDS = 30  # per request; without it a stalled reply hangs the chat
 MODEL = "gemini-3.8-flash"
+FALLBACK_MODEL = "gemini-3.5-flash-lite"  # used when the main model is busy, slow or unavailable
 
 AIRFIELD_WEIGHTS = {"taxi_out_min": 0.35, "nas_delay_share": 0.35, "flights_per_runway_day": 0.30}
 TERMINAL_WEIGHTS = {"growth": 0.60, "load_factor": 0.40}

@@ -1,4 +1,5 @@
 """One question in, one answer out: Gemini picks the tools, the tools do the numbers."""
+import logging
 import os
 from collections.abc import Mapping
 
@@ -13,6 +14,8 @@ from airport_agent.live import LiveFeed
 from airport_agent.tools import make_tools
 
 MAX_TOOL_CALLS = 9
+ACCOUNT_PROBLEMS = (400, 401, 402, 403)  # another model would fail the same way
+log = logging.getLogger(__name__)
 APOLOGY = "Sorry, I couldn't get an answer just now. Please try again in a moment."
 INSTRUCTIONS = """\
 You help investment analysts decide which US airports would repay a terminal renovation or expansion because \
@@ -20,6 +23,9 @@ more flights and passengers are coming. Your readers are not technical. You rank
 traffic and congestion; you do not know construction costs or profit.
 
 How to answer
+- Open with a direct answer in one or two sentences: which airports are strongest, which of two is more \
+congested, what most likely drives the demand. Then give only the figures that support it. Keep the whole reply \
+short, usually under 200 words. If the figures do not settle the question, say so in that opening.
 - Use figures only from the results of your tools. Never work out, recall or invent a number, and do no \
 arithmetic: quote the figures exactly as the tools give them. If a figure you need is not there, call a tool \
 or say it is not available.
@@ -75,17 +81,25 @@ def answer(client, con: duckdb.DuckDBPyConnection, live: LiveFeed, history: list
     """The reply, the history including this turn, and the evidence the tools gathered.
 
     The history holds only questions and answers, so a follow-up looks its figures up again.
-    A failed call returns an apology and the history unchanged.
+    If the main model is busy or unavailable the backup answers. A failed call returns an
+    apology and the history unchanged.
     """
     evidence: list[dict] = []
     settings = types.GenerateContentConfig(
         system_instruction=INSTRUCTIONS,
         tools=make_tools(con, evidence, live),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(maximum_remote_calls=MAX_TOOL_CALLS))
-    try:
-        response = client.models.generate_content(
-            model=config.MODEL, contents=_contents(history, question), config=settings)
-    except (errors.APIError, httpx2.HTTPError, OSError):
+    contents = _contents(history, question)
+    for model in (config.MODEL, config.FALLBACK_MODEL):
+        evidence.clear()  # a failed attempt may have used tools before it failed
+        try:
+            response = client.models.generate_content(model=model, contents=contents, config=settings)
+            break
+        except (errors.APIError, httpx2.HTTPError, OSError) as problem:
+            log.warning("%s did not answer: %s %s", model, type(problem).__name__, getattr(problem, "code", ""))
+            if getattr(problem, "code", None) in ACCOUNT_PROBLEMS:
+                return APOLOGY, history, []
+    else:
         return APOLOGY, history, []
     reply = (response.text or "").strip()
     if not reply:

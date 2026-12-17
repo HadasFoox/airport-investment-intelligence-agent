@@ -94,3 +94,50 @@ def test_an_empty_answer_is_treated_as_a_failure(con, requests_made, text):
 def test_a_bug_in_our_own_code_is_not_hidden_behind_the_apology(con, requests_made):
     with pytest.raises(KeyError):
         answer(FakeClient(error=KeyError("bug")), con, LiveFeed(), [], "Hello")
+
+
+class FlakyClient(FakeClient):
+    """Fails on the main model with the given problem, then answers on the backup."""
+
+    def __init__(self, problem, **kwargs):
+        super().__init__(**kwargs)
+        self.problem = problem
+
+    def generate_content(self, model, contents, config):
+        reply = super().generate_content(model, contents, config)
+        if len(self.requests) == 1:
+            raise self.problem
+        return reply
+
+
+def api_error(code):
+    return errors.APIError(code, {"error": {"message": "boom"}})
+
+
+@pytest.mark.parametrize("problem", [
+    api_error(503), api_error(504), api_error(429), api_error(404), httpx2.ReadTimeout("slow")])
+def test_when_the_main_model_is_busy_or_missing_the_backup_answers(con, requests_made, problem):
+    client = FlakyClient(problem, text="From the backup.")
+    reply, history, _ = answer(client, con, LiveFeed(), [], "Which airports?")
+    assert reply == "From the backup." and len(history) == 2
+    assert [r["model"] for r in client.requests] == [config.MODEL, config.FALLBACK_MODEL]
+
+
+@pytest.mark.parametrize("code", [400, 401, 402, 403])
+def test_a_problem_with_the_key_or_account_is_not_retried(con, requests_made, code):
+    client = FlakyClient(api_error(code))
+    reply, _, _ = answer(client, con, LiveFeed(), [], "Which airports?")
+    assert reply == APOLOGY and len(client.requests) == 1
+
+
+def test_evidence_from_the_failed_attempt_is_not_kept(con, requests_made):
+    client = FlakyClient(api_error(503), use_tool=("airport_profile", ["SFO"]))
+    _, _, evidence = answer(client, con, LiveFeed(), [], "Tell me about SFO")
+    assert [record["title"] for record in evidence] == ["Airport profile: SFO"]
+
+
+def test_the_answer_must_open_with_a_direct_verdict_and_stay_short(con, requests_made):
+    client = FakeClient()
+    answer(client, con, LiveFeed(), [], "Hello")
+    prompt = client.requests[0]["config"].system_instruction.lower()
+    assert "direct answer" in prompt and "200 words" in prompt
