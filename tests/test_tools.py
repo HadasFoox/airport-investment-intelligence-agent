@@ -192,3 +192,10 @@ def test_a_single_airport_lookup_is_tried_once_when_live_data_is_down(con, monke
     result = call(tool, "SFO")
     assert len(attempts) == 1
     assert result["period"] == "Live data unavailable" and result["right_now"]["SFO"]["available"] is False
+
+
+@pytest.mark.parametrize("region, shown", [("new_england", "New England"), ("us", "the US"), ("ct", "CT")])
+def test_the_region_is_named_as_a_person_would_say_it(tools, region, shown):
+    functions, _ = tools
+    result = call(functions["top_candidates"], region)
+    assert result["title"].endswith(shown) and not any("new_england" in c for c in result["caveats"])

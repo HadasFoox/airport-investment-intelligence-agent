@@ -6,7 +6,7 @@ from google.genai import errors
 
 from airport_agent import config
 from airport_agent import agent
-from airport_agent.agent import APOLOGY, ModelHealth, answer
+from airport_agent.agent import ACCOUNT_APOLOGY, APOLOGY, ModelHealth, answer
 from airport_agent.live import LiveFeed
 
 
@@ -127,8 +127,9 @@ def test_when_the_main_model_is_busy_or_missing_the_backup_answers(con, requests
 @pytest.mark.parametrize("code", [400, 401, 402, 403])
 def test_a_problem_with_the_key_or_account_is_not_retried(con, requests_made, code):
     client = FlakyClient(api_error(code))
-    reply, _, _ = answer(client, con, LiveFeed(), [], "Which airports?")
-    assert reply == APOLOGY and len(client.requests) == 1
+    reply, history, _ = answer(client, con, LiveFeed(), [], "Which airports?")
+    assert reply == (APOLOGY if code == 400 else ACCOUNT_APOLOGY) and history == []
+    assert len(client.requests) == 1
 
 
 def test_evidence_from_the_failed_attempt_is_not_kept(con, requests_made):

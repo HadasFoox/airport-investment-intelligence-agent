@@ -62,7 +62,12 @@ FIELDS = [
 ]
 
 
-def _months(text: str) -> str:
+def _region_name(region: str) -> str:
+    key = region.strip().lower()
+    return {"new_england": "New England", "us": "the US"}.get(key, key.upper())
+
+
+def month_name(text: str) -> str:
     year, month = text.split("-")
     return f"{calendar.month_name[int(month)]} {year}"
 
@@ -99,7 +104,7 @@ def make_tools(con: duckdb.DuckDBPyConnection, evidence: list[dict], live: LiveF
     """The tools for one conversation. Scores are worked out once here, from the stored figures."""
     if scored is None:
         scored = score_airports(stored_metrics(con), airfield_weights, terminal_weights)
-    period = f"Data through {_months(build_info(con)['data_through'])} (latest 12 months)"
+    period = f"Data through {month_name(build_info(con)['data_through'])} (latest 12 months)"
 
     def right_now(codes: list[str]) -> dict[str, dict]:
         places = {}
@@ -142,6 +147,7 @@ def make_tools(con: duckdb.DuckDBPyConnection, evidence: list[dict], live: LiveF
         except ValueError as problem:
             return failure(str(problem))
         limit = max(1, min(int(limit), MAX_LIMIT))
+        region = _region_name(region)
         title = f"Strongest expansion candidates: {region}"
         if not codes:
             return finish(title, [], [f"No airports were found in {region}."])

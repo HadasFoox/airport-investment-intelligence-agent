@@ -15,6 +15,8 @@ from airport_agent.live import LiveFeed
 from airport_agent.tools import make_tools
 
 MAX_TOOL_CALLS = 9
+ACCOUNT_APOLOGY = ("The AI service turned down the app's key, or its account is out of credit. "
+                   "Whoever set up the app needs to check it.")
 ACCOUNT_PROBLEMS = (400, 401, 402, 403)  # another model would fail the same way
 log = logging.getLogger(__name__)
 APOLOGY = "Sorry, I couldn't get an answer just now. Please try again in a moment."
@@ -121,7 +123,7 @@ def answer(client, con: duckdb.DuckDBPyConnection, live: LiveFeed, history: list
         except (errors.APIError, httpx2.HTTPError, OSError) as problem:
             log.warning("%s did not answer: %s %s", model, type(problem).__name__, getattr(problem, "code", ""))
             if getattr(problem, "code", None) in ACCOUNT_PROBLEMS:
-                return APOLOGY, history, []
+                return (APOLOGY if problem.code == 400 else ACCOUNT_APOLOGY), history, []
             if model == config.MODEL:
                 health.failed()
     else:
