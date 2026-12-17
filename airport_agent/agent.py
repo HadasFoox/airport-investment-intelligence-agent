@@ -19,6 +19,8 @@ ACCOUNT_APOLOGY = ("The AI service turned down the app's key, or its account is 
                    "Whoever set up the app needs to check it.")
 ACCOUNT_PROBLEMS = (400, 401, 402, 403)  # another model would fail the same way
 log = logging.getLogger(__name__)
+TRANSCRIBE = ("Write down exactly what is said in this recording about airports. Reply with the words only. "
+              "If there is no speech, reply with nothing.")
 APOLOGY = "Sorry, I couldn't get an answer just now. Please try again in a moment."
 INSTRUCTIONS = """\
 You help investment analysts decide which US airports would repay a terminal renovation or expansion because \
@@ -100,6 +102,38 @@ class ModelHealth:
 HEALTH = ModelHealth()  # shared by all conversations: an outage affects them all
 
 
+class _NoAnswer(Exception):
+    def __init__(self, apology: str):
+        super().__init__(apology)
+        self.apology = apology
+
+
+def _ask(client, contents, settings, health: ModelHealth, before_each=lambda: None):
+    """Ask the main model, or the backup when it is busy or unavailable."""
+    for model in health.order():
+        before_each()
+        try:
+            return client.models.generate_content(model=model, contents=contents, config=settings)
+        except (errors.APIError, httpx2.HTTPError, OSError) as problem:
+            code = getattr(problem, "code", None)
+            log.warning("%s did not answer: %s %s", model, type(problem).__name__, code or "")
+            if code in ACCOUNT_PROBLEMS:
+                raise _NoAnswer(APOLOGY if code == 400 else ACCOUNT_APOLOGY)
+            if model == config.MODEL:
+                health.failed()
+    raise _NoAnswer(APOLOGY)
+
+
+def transcribe(client, audio: bytes, mime_type: str = "audio/wav", health: ModelHealth | None = None) -> str | None:
+    """The words in a recording: empty when there were none, None when the service could not be reached."""
+    contents = [types.Part.from_bytes(data=audio, mime_type=mime_type), TRANSCRIBE]
+    try:
+        response = _ask(client, contents, None, health or HEALTH)
+    except _NoAnswer:
+        return None
+    return (response.text or "").strip()
+
+
 def answer(client, con: duckdb.DuckDBPyConnection, live: LiveFeed, history: list[dict],
            question: str, health: ModelHealth | None = None) -> tuple[str, list[dict], list[dict]]:
     """The reply, the history including this turn, and the evidence the tools gathered.
@@ -113,21 +147,11 @@ def answer(client, con: duckdb.DuckDBPyConnection, live: LiveFeed, history: list
         system_instruction=INSTRUCTIONS,
         tools=make_tools(con, evidence, live),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(maximum_remote_calls=MAX_TOOL_CALLS))
-    contents = _contents(history, question)
-    health = health or HEALTH
-    for model in health.order():
-        evidence.clear()  # a failed attempt may have used tools before it failed
-        try:
-            response = client.models.generate_content(model=model, contents=contents, config=settings)
-            break
-        except (errors.APIError, httpx2.HTTPError, OSError) as problem:
-            log.warning("%s did not answer: %s %s", model, type(problem).__name__, getattr(problem, "code", ""))
-            if getattr(problem, "code", None) in ACCOUNT_PROBLEMS:
-                return (APOLOGY if problem.code == 400 else ACCOUNT_APOLOGY), history, []
-            if model == config.MODEL:
-                health.failed()
-    else:
-        return APOLOGY, history, []
+    try:
+        response = _ask(client, _contents(history, question), settings, health or HEALTH,
+                        before_each=evidence.clear)  # a failed attempt may have used tools before it failed
+    except _NoAnswer as problem:
+        return problem.apology, history, []
     reply = (response.text or "").strip()
     if not reply:
         return APOLOGY, history, []

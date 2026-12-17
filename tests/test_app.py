@@ -100,3 +100,28 @@ def test_a_missing_key_says_what_to_set(asked, monkeypatch):
     monkeypatch.setattr(agent, "make_client", no_key)
     at = app()
     assert "GEMINI_API_KEY" in at.error[0].value and len(at.chat_input) == 0
+
+
+class Recording:
+    def getvalue(self):
+        return b"sound"
+
+
+def speak(monkeypatch, heard):
+    monkeypatch.setattr(st, "audio_input", lambda *a, **k: Recording())
+    monkeypatch.setattr(agent, "transcribe", lambda client, data: heard)
+
+
+def test_a_spoken_question_is_shown_and_answered_once(asked, monkeypatch):
+    speak(monkeypatch, "about SFO")
+    at = app()
+    at.run()  # a later rerun must not ask the same recording again
+    assert [a["question"] for a in asked] == ["about SFO"]
+    assert [m.name for m in at.chat_message] == ["user", "assistant"]
+
+
+@pytest.mark.parametrize("heard", ["", None])
+def test_an_unclear_recording_asks_the_person_to_try_again(asked, monkeypatch, heard):
+    speak(monkeypatch, heard)
+    at = app()
+    assert "try again" in at.warning[0].value and asked == [] and len(at.chat_message) == 0

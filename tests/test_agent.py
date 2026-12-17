@@ -6,7 +6,7 @@ from google.genai import errors
 
 from airport_agent import config
 from airport_agent import agent
-from airport_agent.agent import ACCOUNT_APOLOGY, APOLOGY, ModelHealth, answer
+from airport_agent.agent import ACCOUNT_APOLOGY, APOLOGY, ModelHealth, answer, transcribe
 from airport_agent.live import LiveFeed
 
 
@@ -189,3 +189,25 @@ def test_the_answer_must_not_overstate_what_the_data_says(con, requests_made):
 @pytest.fixture(autouse=True)
 def fresh_model_health(monkeypatch):
     monkeypatch.setattr(agent, "HEALTH", ModelHealth())
+
+
+class Listener(FakeClient):
+    pass
+
+
+def test_a_recording_is_turned_into_the_question_text(con):
+    client = Listener(text="  Compare LAX and Santa Ana. ")
+    assert transcribe(client, b"sound", health=ModelHealth()) == "Compare LAX and Santa Ana."
+    part = client.requests[0]["contents"][0]
+    assert part.inline_data.data == b"sound" and part.inline_data.mime_type == "audio/wav"
+
+
+def test_silence_gives_an_empty_question():
+    assert transcribe(Listener(text=None), b"sound", health=ModelHealth()) == ""
+
+
+def test_transcription_uses_the_backup_and_reports_failure():
+    flaky = FlakyClient(api_error(503), text="Hello")
+    assert transcribe(flaky, b"sound", health=ModelHealth()) == "Hello"
+    assert models_asked(flaky) == [config.MODEL, config.FALLBACK_MODEL]
+    assert transcribe(FakeClient(error=api_error(503)), b"sound", health=ModelHealth()) is None

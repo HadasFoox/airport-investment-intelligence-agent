@@ -74,22 +74,33 @@ with st.sidebar:
     st.button("New chat", on_click=new_chat)
     st.markdown(about_markdown(build_info(con)["data_through"]))
 
-if not st.session_state.turns:
-    st.markdown("Ask where expanding a US airport would pay off. For example:\n\n"
-                + "\n".join(f"- {example}" for example in EXAMPLES))
-
-for turn in st.session_state.turns:
-    show(turn)
+conversation = st.container()  # keeps every message above the voice recorder
+with conversation:
+    if not st.session_state.turns:
+        st.markdown("Ask where expanding a US airport would pay off. For example:\n\n"
+                    + "\n".join(f"- {example}" for example in EXAMPLES))
+    for turn in st.session_state.turns:
+        show(turn)
 
 question = st.chat_input("Ask about US airports")
+recording = st.audio_input("Or ask by voice")
+if recording is not None and not question:
+    sound = recording.getvalue()
+    if sound != st.session_state.get("heard"):  # the widget keeps the recording; answer it once
+        st.session_state.heard = sound
+        with st.spinner("Listening…"):
+            question = agent.transcribe(client, sound)
+        if not question:
+            st.warning("I couldn't make out a question in that recording. Please try again.")
 if question:
-    with st.spinner("Looking at the figures…"):
-        try:
-            reply, st.session_state.history, evidence = agent.answer(
-                client, con, st.session_state.live, st.session_state.history, question)
-        except Exception:  # an analyst should see an apology, not a traceback
-            logging.exception("The question could not be answered")
-            reply, evidence = agent.APOLOGY, []
-    turn = {"question": question, "reply": reply, "evidence": evidence}
-    st.session_state.turns.append(turn)
-    show(turn)
+    with conversation:
+        with st.spinner("Looking at the figures…"):
+            try:
+                reply, st.session_state.history, evidence = agent.answer(
+                    client, con, st.session_state.live, st.session_state.history, question)
+            except Exception:  # an analyst should see an apology, not a traceback
+                logging.exception("The question could not be answered")
+                reply, evidence = agent.APOLOGY, []
+        turn = {"question": question, "reply": reply, "evidence": evidence}
+        st.session_state.turns.append(turn)
+        show(turn)

@@ -20,7 +20,7 @@ Five tools ──► Gemini chooses a tool and explains the result ──► ana
 OpenSky: aircraft around an airport right now (background only)
 ```
 
-The interface is a Streamlit chat **(planned)**. Today the agent runs from a terminal.
+The interface is a Streamlit chat. Under each answer it shows the figures, sources and caveats used, with live aircraft counts in a separate box.
 
 ## Scoring methodology
 
@@ -76,7 +76,7 @@ At SNA, DCA, LGA and JFK, rules restrict flights, so demand may not turn into tr
 
 **What the guardrails do not guarantee.** These rules are instructions, not enforcement. The number check confirms a figure exists, not that it is attached to the right airport. In testing the model once stated a "may be limited" as a certainty; the instructions were tightened.
 
-**Models.** Gemini 3.8 Flash, with 3.5 Flash Lite as a backup when the first is busy or slow. The backup keeps the service answering, at some cost in writing quality.
+**Models.** Gemini 3.8 Flash, with 3.5 Flash Lite as a backup when the first is busy or slow. The backup keeps the service answering, at some cost in writing quality. In testing, the main model often timed out or hit its rate limit, and occasionally both were unavailable at once.
 
 **AI in development.** The code was written with an AI coding assistant (Claude Code). The scoring rules and design decisions were reviewed and decided by me.
 
