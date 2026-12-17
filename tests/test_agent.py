@@ -216,7 +216,7 @@ def test_transcription_uses_the_backup_and_reports_failure():
 
 @pytest.mark.parametrize("rule", [
     "name every airport the result lists", "never say there is an urgent or proven need",
-    "my estimate is", "including \"why\" questions", "also_worth_checking\")"])
+    "my estimate is", "at most three figures", "including \"why\" questions", "also_worth_checking\")"])
 def test_the_instructions_close_the_gaps_seen_in_real_answers(con, requests_made, rule):
     client = FakeClient()
     answer(client, con, LiveFeed(), [], "Hello")
