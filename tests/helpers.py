@@ -2,6 +2,7 @@
 import duckdb
 
 LATEST = [(2025, m) for m in range(10, 13)] + [(2026, m) for m in range(1, 10)]
+YEAR_AGO = [(year - 1, month) for year, month in LATEST]
 EARLIER = [(year - 3, month) for year, month in LATEST]
 
 

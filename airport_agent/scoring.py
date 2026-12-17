@@ -1,7 +1,7 @@
 """The two pressure scores, the investment candidates and the typical-airport reference."""
 import pandas as pd
 
-from airport_agent.config import AIRFIELD_WEIGHTS, MIN_PASSENGERS, TERMINAL_WEIGHTS
+from airport_agent.config import AIRFIELD_WEIGHTS, FLAT_RATIO, MIN_PASSENGERS, TERMINAL_WEIGHTS
 
 YEARS_AHEAD = 5
 MIDDLE = 50
@@ -38,6 +38,20 @@ def _reason(row: pd.Series) -> str | None:
     return f"No data for {', '.join(missing)}" if missing else None
 
 
+def _trend_note(row: pd.Series) -> str | None:
+    """Flag a latest year that dipped or flattened against the three-year trend."""
+    growth, latest = row.growth, row.latest_year_growth
+    if pd.isna(growth) or pd.isna(latest) or growth <= 0:
+        return None
+    if latest < 0:
+        return (f"Passengers fell {abs(latest):.1%} in the latest year, "
+                f"after growing {growth:.1%} a year over three years")
+    if latest < growth * FLAT_RATIO:
+        return (f"Growth slowed to {latest:.1%} in the latest year, "
+                f"against {growth:.1%} a year over three years")
+    return None
+
+
 def score_airports(metrics: pd.DataFrame) -> pd.DataFrame:
     """Add ranks, both scores, the five-year payoff and the candidate flag."""
     scored = metrics.copy()
@@ -61,15 +75,17 @@ def score_airports(metrics: pd.DataFrame) -> pd.DataFrame:
     needs[terminal_high & ~airfield_high] = "Terminal"
     needs[terminal_high & airfield_high] = "Terminal and airfield"
     scored["needs"] = needs.where(scored.is_candidate, None).astype(object)
+    scored["trend_note"] = pd.Series(
+        [_trend_note(row) for _, row in scored.iterrows()], index=scored.index, dtype=object)
     return scored
 
 
 def rank_candidates(scored: pd.DataFrame, codes: list[str] | None = None) -> pd.DataFrame:
-    """Candidates, best five-year growth first, optionally limited to some airports."""
+    """Candidates, most extra passengers in five years first, optionally limited to some airports."""
     candidates = scored[scored.is_candidate]
     if codes is not None:
         candidates = candidates[candidates.index.isin(codes)]
-    return candidates.sort_values("growth_5y", ascending=False)
+    return candidates.sort_values("extra_passengers_5y", ascending=False)
 
 
 def typical(scored: pd.DataFrame) -> dict[str, float]:

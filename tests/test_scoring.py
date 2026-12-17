@@ -6,7 +6,7 @@ import pytest
 from airport_agent.scoring import rank_candidates, score_airports, typical
 
 BASE = dict(country="US", passengers=2_000_000, passengers_earlier=1_800_000, flights_per_year=20_000,
-            flights_earlier=18_000, growth=0.03, flight_growth=0.03, load_factor=0.8,
+            flights_earlier=18_000, growth=0.03, latest_year_growth=0.03, flight_growth=0.03, load_factor=0.8,
             taxi_out_min=15.0, nas_delay_share=0.1, flights_per_runway_day=100.0)
 
 
@@ -89,14 +89,39 @@ def test_both_scores_exactly_in_the_middle_is_not_a_candidate():
     assert not score_airports(frame({"A": {}})).loc["A", "is_candidate"]
 
 
-def test_candidates_are_ordered_by_five_year_growth_and_can_be_limited_to_some_airports():
+def test_candidates_are_ordered_by_extra_passengers_and_can_be_limited_to_some_airports():
     hot = {"load_factor": 0.9, "taxi_out_min": 40, "nas_delay_share": 0.4, "flights_per_runway_day": 300}
-    scored = score_airports(frame({"A": {**hot, "growth": 0.02}, "B": {**hot, "growth": 0.09},
-                                   "C": {**hot, "growth": 0.05}, "D": {"growth": 0.001, "load_factor": 0.1}}))
-    assert list(rank_candidates(scored).index) == ["B", "C", "A"]
-    assert list(rank_candidates(scored, ["A", "B"]).index) == ["B", "A"]
+    scored = score_airports(frame({
+        "SMALL_FAST": {**hot, "passengers": 600_000, "growth": 0.20},   # +149% but only ~0.9M extra
+        "BIG_SLOW": {**hot, "passengers": 40_000_000, "growth": 0.02},  # +10% but ~4.2M extra
+        "MID": {**hot, "passengers": 2_000_000, "growth": 0.10},        # +61% and ~1.2M extra
+        "D": {"growth": 0.001, "load_factor": 0.1}}))
+    assert list(rank_candidates(scored).index) == ["BIG_SLOW", "MID", "SMALL_FAST"]
+    assert list(rank_candidates(scored, ["MID", "SMALL_FAST"]).index) == ["MID", "SMALL_FAST"]
     assert rank_candidates(scored, ["D"]).empty
     assert rank_candidates(scored, ["NOPE"]).empty
+
+
+def test_a_dip_in_the_latest_year_keeps_the_airport_but_adds_a_note():
+    hot = {"load_factor": 0.9, "taxi_out_min": 40, "nas_delay_share": 0.4, "flights_per_runway_day": 300}
+    scored = score_airports(frame({"BOS": {**hot, "growth": 0.023, "latest_year_growth": -0.016}, "X": {}}))
+    assert scored.loc["BOS", "is_candidate"]
+    assert scored.loc["BOS", "trend_note"] == (
+        "Passengers fell 1.6% in the latest year, after growing 2.3% a year over three years")
+
+
+def test_a_flattening_latest_year_keeps_the_airport_but_adds_a_note():
+    hot = {"load_factor": 0.9, "taxi_out_min": 40, "nas_delay_share": 0.4, "flights_per_runway_day": 300}
+    scored = score_airports(frame({"HVN": {**hot, "growth": 0.15, "latest_year_growth": 0.016}, "X": {}}))
+    assert scored.loc["HVN", "is_candidate"]
+    assert scored.loc["HVN", "trend_note"] == (
+        "Growth slowed to 1.6% in the latest year, against 15.0% a year over three years")
+
+
+def test_a_healthy_or_unknown_latest_year_has_no_note():
+    scored = score_airports(frame({"A": {"growth": 0.05, "latest_year_growth": 0.04},
+                                   "B": {"growth": 0.05, "latest_year_growth": None}}))
+    assert scored.loc["A", "trend_note"] is None and scored.loc["B", "trend_note"] is None
 
 
 def test_typical_values_are_medians_of_eligible_airports_only():

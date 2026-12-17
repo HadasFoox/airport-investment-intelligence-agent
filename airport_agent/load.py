@@ -76,14 +76,16 @@ def _require(found: set[int], wanted: range, source: str) -> None:
 
 
 def _segments(raw_dir: Path) -> tuple[pd.DataFrame, range]:
-    """Traffic for the latest 12 months and the same months three years earlier."""
+    """Traffic for the latest 12 months, the 12 before them and the same months three years earlier."""
     frame = _read_t100(raw_dir)
     index = frame.YEAR * 12 + frame.MONTH - 1
     latest = range(int(index.max()) - 11, int(index.max()) + 1)
+    year_ago = range(latest.start - 12, latest.stop - 12)
     earlier = range(latest.start - 36, latest.stop - 36)
-    _require(set(index), earlier, "T-100")
-    _require(set(index), latest, "T-100")
-    frame = frame[index.isin(latest) | index.isin(earlier)]
+    windows = (earlier, year_ago, latest)
+    for window in windows:
+        _require(set(index), window, "T-100")
+    frame = frame[index.isin(latest) | index.isin(year_ago) | index.isin(earlier)]
     frame = frame.rename(columns={"DEPARTURES_PERFORMED": "departures"}).rename(columns=str.lower)
     return frame, latest
 

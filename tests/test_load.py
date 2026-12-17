@@ -7,6 +7,7 @@ import pytest
 from airport_agent.load import build_database
 
 LATEST = [(2025, m) for m in range(9, 13)] + [(2026, m) for m in range(1, 9)]
+YEAR_AGO = [(year - 1, month) for year, month in LATEST]
 EARLIER = [(year - 3, month) for year, month in LATEST]
 
 
@@ -42,7 +43,7 @@ def write_raw(raw, *, runways=None, t100=None, ontime=None):
     (raw / "ontime").mkdir()
     pd.DataFrame(airport_rows()).to_csv(raw / "airports.csv", index=False)
     pd.DataFrame(runways or [runway("KAAA", 9000)]).to_csv(raw / "runways.csv", index=False)
-    t100 = t100 if t100 is not None else t100_rows(EARLIER + LATEST)
+    t100 = t100 if t100 is not None else t100_rows(EARLIER + YEAR_AGO + LATEST)
     pd.DataFrame(t100).to_csv(raw / "t100" / "t100.csv", index=False)
     flights = pd.DataFrame(ontime or [flight(m) for m in LATEST])
     # BTS ships one zip per month holding the CSV and a readme page.
@@ -79,19 +80,19 @@ def test_ontime_totals(tmp_path):
     ).fetchone() == (100, 10)
 
 
-def test_traffic_is_summed_and_limited_to_the_two_windows(tmp_path):
+def test_traffic_is_summed_and_limited_to_the_three_windows(tmp_path):
     outside = t100_rows([(2024, 1)])
     second_carrier = t100_rows([LATEST[0]])
-    con = build(tmp_path, t100=t100_rows(EARLIER + LATEST) + outside + second_carrier)
-    assert con.execute("select count(*) from segments").fetchone() == (24,)
+    con = build(tmp_path, t100=t100_rows(EARLIER + YEAR_AGO + LATEST) + outside + second_carrier)
+    assert con.execute("select count(*) from segments").fetchone() == (36,)
     assert con.execute(
         "select departures, passengers from segments where year=2025 and month=9"
     ).fetchone() == (20, 1600)
 
 
-@pytest.mark.parametrize("missing", [EARLIER[3], LATEST[3]])
+@pytest.mark.parametrize("missing", [EARLIER[3], YEAR_AGO[3], LATEST[3]])
 def test_missing_month_is_an_error(tmp_path, missing):
-    months = [m for m in EARLIER + LATEST if m != missing]
+    months = [m for m in EARLIER + YEAR_AGO + LATEST if m != missing]
     with pytest.raises(ValueError, match=f"{missing[0]}-{missing[1]:02d}"):
         build(tmp_path, t100=t100_rows(months))
     assert not (tmp_path / "db.duckdb").exists()
@@ -103,7 +104,7 @@ def test_missing_ontime_month_is_an_error(tmp_path):
 
 
 def test_missing_column_is_an_error(tmp_path):
-    rows = [{k: v for k, v in row.items() if k != "SEATS"} for row in t100_rows(EARLIER + LATEST)]
+    rows = [{k: v for k, v in row.items() if k != "SEATS"} for row in t100_rows(EARLIER + YEAR_AGO + LATEST)]
     with pytest.raises(ValueError, match="SEATS"):
         build(tmp_path, t100=rows)
 
@@ -111,7 +112,7 @@ def test_missing_column_is_an_error(tmp_path):
 def test_codes_without_a_match_are_reported_largest_first(tmp_path):
     unknown = [{**row, "ORIGIN": "ZZZ", "PASSENGERS": 5000} for row in t100_rows(LATEST)]
     unknown += [{**row, "DEST": "YYY", "PASSENGERS": 100} for row in t100_rows(LATEST)]
-    write_raw(tmp_path / "raw", t100=t100_rows(EARLIER + LATEST) + unknown)
+    write_raw(tmp_path / "raw", t100=t100_rows(EARLIER + YEAR_AGO + LATEST) + unknown)
 
     unmatched = build_database(tmp_path / "raw", tmp_path / "db.duckdb")
 
@@ -120,7 +121,7 @@ def test_codes_without_a_match_are_reported_largest_first(tmp_path):
 
 def test_code_override_lets_traffic_match_a_renamed_airport(tmp_path, monkeypatch):
     monkeypatch.setattr("airport_agent.load.CODE_OVERRIDES", {"KAAA": "OLD"})
-    write_raw(tmp_path / "raw", t100=[{**row, "ORIGIN": "OLD"} for row in t100_rows(EARLIER + LATEST)])
+    write_raw(tmp_path / "raw", t100=[{**row, "ORIGIN": "OLD"} for row in t100_rows(EARLIER + YEAR_AGO + LATEST)])
 
     unmatched = build_database(tmp_path / "raw", tmp_path / "db.duckdb")
 
@@ -133,7 +134,7 @@ def test_code_override_lets_traffic_match_a_renamed_airport(tmp_path, monkeypatc
 def test_an_airport_that_changed_code_mid_window_is_one_airport(tmp_path, monkeypatch):
     monkeypatch.setattr("airport_agent.load.CODE_OVERRIDES", {"KAAA": "OLD"})
     monkeypatch.setattr("airport_agent.load.BTS_CODE_ALIASES", {"NEW": "OLD"})
-    t100 = [{**row, "ORIGIN": "NEW" if row["MONTH"] > 6 else "OLD"} for row in t100_rows(EARLIER + LATEST)]
+    t100 = [{**row, "ORIGIN": "NEW" if row["MONTH"] > 6 else "OLD"} for row in t100_rows(EARLIER + YEAR_AGO + LATEST)]
     flights = [{**flight(m), "Origin": "NEW"} for m in LATEST]
 
     con = build(tmp_path, t100=t100, ontime=flights)

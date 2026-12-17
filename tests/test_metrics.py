@@ -3,7 +3,7 @@ import math
 import pytest
 
 from airport_agent.metrics import airport_metrics, latest_window, route_mix
-from tests.helpers import EARLIER, LATEST, airport, new_db, ontime, traffic
+from tests.helpers import EARLIER, LATEST, YEAR_AGO, airport, new_db, ontime, traffic
 
 
 @pytest.fixture
@@ -85,3 +85,14 @@ def test_route_mix_splits_passenger_and_all_flights(con):
 def test_route_mix_for_an_airport_with_no_departures_has_no_shares(con):
     assert route_mix(con, "AAA")["all_flights"] == {
         "departures": 0, "long_haul_share": None, "international_share": None}
+
+
+def test_latest_year_growth_compares_with_the_year_before(con):
+    traffic(con, "AAA", "BBB", months=[LATEST[-1]], pax=1_100_000)
+    traffic(con, "AAA", "BBB", months=[YEAR_AGO[-1]], pax=1_000_000)
+    assert airport_metrics(con).loc["AAA", "latest_year_growth"] == pytest.approx(0.10)
+
+
+def test_no_traffic_a_year_ago_means_no_latest_year_growth(con):
+    traffic(con, "AAA", "BBB")
+    assert math.isnan(airport_metrics(con).loc["AAA", "latest_year_growth"])
