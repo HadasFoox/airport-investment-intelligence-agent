@@ -21,7 +21,7 @@ def stored_metrics(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     if build_info(con).get("min_runway_ft") != str(MIN_RUNWAY_FT):
         raise StaleDatabase(
             "The database was built with a different runway rule; rebuild it with "
-            "`python scripts/build_db.py`.")
+            "`python scripts/refresh.py`.")
     return con.execute("select * from airport_metrics").df().set_index("code")
 
 

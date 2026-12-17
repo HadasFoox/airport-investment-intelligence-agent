@@ -91,7 +91,7 @@ def test_a_bug_shows_the_apology_instead_of_a_traceback(asked):
 def test_a_missing_database_shows_how_to_build_it(asked, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "nothing.duckdb")
     at = app()
-    assert "python scripts/build_db.py" in at.error[0].value and len(at.chat_input) == 0
+    assert "python scripts/refresh.py" in at.error[0].value and len(at.chat_input) == 0
 
 
 def test_a_missing_key_says_what_to_set(asked, monkeypatch):

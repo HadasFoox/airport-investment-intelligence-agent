@@ -56,8 +56,7 @@ st.set_page_config(page_title="Airport Investment Intelligence", page_icon="âœˆï
 st.title("Airport Investment Intelligence")
 
 if not config.DB_PATH.exists():
-    st.error("The flight database is missing. Build it with `python scripts/build_db.py` "
-             "(see the README for the downloads it needs).")
+    st.error("The flight database is missing. Fetch the data and build it with `python scripts/refresh.py`.")
     st.stop()
 con = database(str(config.DB_PATH)).cursor()
 try:

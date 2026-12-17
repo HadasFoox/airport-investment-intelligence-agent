@@ -1,6 +1,6 @@
 # Airport Investment Intelligence Agent: Architecture
 
-*Working draft. It will be updated when the project is finished; items marked **(planned)** are not built yet.*
+*Working draft. It will be updated when the project is finished.*
 
 ## The question it answers
 
@@ -10,7 +10,7 @@ Where in the US would renovating or expanding an airport terminal pay off, becau
 
 ```
 BTS flight data + OurAirports runways
-      │  build script (run when a new month is published)
+      │  refresh script (run monthly)
       ▼
 DuckDB file: monthly totals and per-airport figures
       │  Python: scores and rankings
@@ -105,11 +105,26 @@ At SNA, DCA, LGA and JFK, rules restrict flights, so demand may not turn into tr
 - Taxi-out and delay figures cover US domestic flights of reporting airlines only.
 - There is no data on gates or floor space, so **terminal pressure is the weaker score**.
 - Flights per runway ignores runway layout.
-- On-time data is downloaded by script; T-100 is downloaded by hand. Fetching the BTS data through an API is **(planned)**, pending confirmation of what BTS offers.
+
+### How the data is gathered
+
+`scripts/refresh.py` fetches everything over HTTP and rebuilds the database; nothing is handled by hand.
+
+| Data | How it is fetched |
+|---|---|
+| T-100 traffic | The request the BTS download page itself makes, one file per year |
+| On-time performance | BTS monthly archive files at fixed web addresses |
+| Airports and runways | OurAirports published files |
+| Live aircraft | OpenSky Network REST API, during the chat |
+
+BTS has no official API that carries what the scoring needs: its public map service holds one year of domestic
+totals with no months, seats or destinations. Requesting the download page by script gets the full table, and a
+2025 file fetched this way matched a hand download row for row. The risk is that a redesign of the page breaks
+it; the refresh then stops with a clear message and keeps the current database.
 
 ## Path to production
 
-- **Data:** a scheduled monthly refresh with checks for missing months and unknown airport codes; a history of builds so rankings can be compared over time.
+- **Data:** run the refresh on a schedule with alerts when it fails, with checks for missing months and unknown airport codes; a history of builds so rankings can be compared over time.
 - **Better signals:** gate and terminal floor space, construction costs, airline and master-plan data, to move from earning potential to return on investment.
 - **Model quality:** an automated set of questions with expected answers, run on every change; a check that each figure is attached to the right airport.
 - **Service:** user accounts, request logging, cost limits, and a paid live-data provider if live conditions prove useful.

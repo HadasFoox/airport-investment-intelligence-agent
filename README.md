@@ -47,21 +47,25 @@ python scripts/check_answers.py    # asks the real model; lists any number the d
 
 ## Updating the data
 
-The included database runs through September 2026. To rebuild it:
-
-1. In a browser, open [BTS TranStats](https://www.transtats.bts.gov/) and find **T-100 Segment (All Carriers)**
-   (Air Carrier Statistics). Download one file per year with these fields: `YEAR`, `MONTH`, `ORIGIN`, `DEST`,
-   `CLASS`, `DEPARTURES_PERFORMED`, `SEATS`, `PASSENGERS`, `DISTANCE`. Save the zip files in `data/raw/t100/`.
-   You need the latest 12 months, the 12 before them, and the same 12 months three years earlier.
-2. Fetch the airport, runway and on-time files, then build:
+The included database runs through September 2026. One command fetches the data and rebuilds it:
 
 ```bash
-python scripts/download.py
-python scripts/build_db.py
+python scripts/refresh.py
 ```
 
-The build stops with a message if a month is missing, and prints any airport code it could not match.
-BTS downloads can be slow; a failed file can be saved by hand in the folder the script names.
+- **A first run with no files** fetches all the history the scoring needs: the latest 12 months, the 12 before,
+  and the same 12 three years earlier. BTS is slow, so allow plenty of time.
+- **Later runs** check for a newer month and fetch only what is missing. If nothing is new, nothing changes.
+- **If a download fails,** the run stops and the current database is left as it was. Run it again.
+- `--all` fetches every file again, to pick up corrections BTS made to earlier months.
+
+Nothing is downloaded or placed by hand. Files are kept in `data/cache/`.
+
+To repeat it monthly, schedule the command, for example with cron on the 1st of each month:
+
+```bash
+0 6 1 * * cd /path/to/project && .venv/bin/python scripts/refresh.py
+```
 
 ## Scoring settings
 
