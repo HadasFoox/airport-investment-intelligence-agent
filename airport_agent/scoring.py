@@ -41,13 +41,13 @@ def _reason(row: pd.Series) -> str | None:
 
 def _trend_note(row: pd.Series) -> str | None:
     """Flag a latest year that jumped, dipped or flattened against the earlier trend."""
-    growth, latest, before = row.growth_3y, row.latest_year_growth, row.growth_before_latest
+    growth, latest, before = row.growth, row.latest_year_growth, row.growth_before_latest
     if pd.isna(latest):
         return None
     if (not pd.isna(before) and latest > JUMP_RATIO * max(before, 0)
             and latest - before > JUMP_MIN_GAP):
         return (f"Growth jumped to {latest:.1%} in the latest year, against {before:.1%} a year earlier; "
-                "the score and the projection use the steadier earlier rate")
+                f"the score and the projection use the full three-year rate of {growth:.1%}")
     if pd.isna(growth) or growth <= 0:
         return None
     if latest < 0:

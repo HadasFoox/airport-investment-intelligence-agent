@@ -6,7 +6,7 @@ import pytest
 from airport_agent.scoring import partial_candidates, rank_candidates, score_airports, typical
 
 BASE = dict(country="US", passengers=2_000_000, passengers_earlier=1_800_000, flights_per_year=20_000,
-            flights_earlier=18_000, growth=0.03, growth_3y=0.03, growth_before_latest=0.03, latest_year_growth=0.03, flight_growth=0.03, load_factor=0.8,
+            flights_earlier=18_000, growth=0.03, growth_before_latest=0.03, latest_year_growth=0.03, flight_growth=0.03, load_factor=0.8,
             taxi_out_min=15.0, nas_delay_share=0.1, flights_per_runway_day=100.0)
 
 
@@ -74,7 +74,7 @@ def test_a_missing_ingredient_removes_only_its_own_score_and_says_why():
 
 
 HOT = {"load_factor": 0.9, "taxi_out_min": 40, "nas_delay_share": 0.4, "flights_per_runway_day": 300}
-COLD = {"growth": 0.001, "growth_3y": 0.001, "growth_before_latest": 0.001, "load_factor": 0.1}
+COLD = {"growth": 0.001, "growth_before_latest": 0.001, "load_factor": 0.1}
 
 
 def test_a_candidate_needs_both_scores_above_the_middle_and_growth():
@@ -119,7 +119,7 @@ def test_airports_missing_a_score_are_listed_separately_not_as_candidates():
 
 
 def test_a_dip_in_the_latest_year_keeps_the_airport_but_adds_a_note():
-    scored = score_airports(frame({"BOS": {**HOT, "growth": 0.023, "growth_3y": 0.023, "latest_year_growth": -0.016},
+    scored = score_airports(frame({"BOS": {**HOT, "growth": 0.023, "latest_year_growth": -0.016},
                                    "X": {**COLD}}))
     assert scored.loc["BOS", "is_candidate"]
     assert scored.loc["BOS", "trend_note"] == (
@@ -127,33 +127,33 @@ def test_a_dip_in_the_latest_year_keeps_the_airport_but_adds_a_note():
 
 
 def test_a_flattening_latest_year_keeps_the_airport_but_adds_a_note():
-    scored = score_airports(frame({"HVN": {**HOT, "growth": 0.15, "growth_3y": 0.15, "latest_year_growth": 0.016},
+    scored = score_airports(frame({"HVN": {**HOT, "growth": 0.15, "latest_year_growth": 0.016},
                                    "X": {**COLD}}))
     assert scored.loc["HVN", "is_candidate"]
     assert scored.loc["HVN", "trend_note"] == (
         "Growth slowed to 1.6% in the latest year, against 15.0% a year over three years")
 
 
-def test_a_sharp_jump_is_flagged_and_the_projection_uses_the_steadier_rate():
-    scored = score_airports(frame({"CAK": {**HOT, "passengers": 1_000_000, "growth": 0.10, "growth_3y": 0.22,
+def test_a_sharp_jump_is_flagged_and_the_projection_keeps_the_actual_three_year_rate():
+    scored = score_airports(frame({"CAK": {**HOT, "passengers": 1_000_000, "growth": 0.22,
                                            "growth_before_latest": 0.10, "latest_year_growth": 0.50},
                                    "X": {**COLD}}))
     assert scored.loc["CAK", "trend_note"] == (
         "Growth jumped to 50.0% in the latest year, against 10.0% a year earlier; "
-        "the score and the projection use the steadier earlier rate")
-    assert scored.loc["CAK", "growth_5y"] == pytest.approx(1.1**5 - 1)
+        "the score and the projection use the full three-year rate of 22.0%")
+    assert scored.loc["CAK", "growth_5y"] == pytest.approx(1.22**5 - 1)
 
 
 @pytest.mark.parametrize("latest, before", [(0.12, 0.10), (0.03, 0.01), (0.04, 0.03)])
 def test_a_modest_rise_is_not_a_jump(latest, before):
-    row = score_airports(frame({"A": {"growth": before, "growth_3y": before,
+    row = score_airports(frame({"A": {"growth": before,
                                       "growth_before_latest": before, "latest_year_growth": latest}})).loc["A"]
     assert row.trend_note is None
 
 
 def test_a_healthy_or_unknown_latest_year_has_no_note():
-    scored = score_airports(frame({"A": {"growth": 0.05, "growth_3y": 0.05, "latest_year_growth": 0.04},
-                                   "B": {"growth": 0.05, "growth_3y": 0.05, "latest_year_growth": None}}))
+    scored = score_airports(frame({"A": {"growth": 0.05, "latest_year_growth": 0.04},
+                                   "B": {"growth": 0.05, "latest_year_growth": None}}))
     assert scored.loc["A", "trend_note"] is None and scored.loc["B", "trend_note"] is None
 
 

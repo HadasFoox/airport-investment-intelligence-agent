@@ -34,7 +34,6 @@ def _three_years(con, earlier, year_ago, latest):
 
 def test_growth_is_the_yearly_rate_over_three_years(con):
     row = _three_years(con, 1_000_000, 1_102_500, 1_157_625)   # +5% a year, three years running
-    assert row.growth_3y == pytest.approx(0.05)
     assert row.growth == pytest.approx(0.05)
 
 
@@ -105,13 +104,13 @@ def test_no_traffic_a_year_ago_means_no_latest_year_growth(con):
     assert math.isnan(airport_metrics(con).loc["AAA", "latest_year_growth"])
 
 
-def test_a_surge_in_the_latest_year_is_replaced_by_the_earlier_steadier_rate(con):
+def test_a_surge_in_the_latest_year_stays_in_the_growth_rate_and_the_earlier_rate_is_kept_for_the_warning(con):
     row = _three_years(con, 1_000_000, 1_210_000, 1_815_000)   # +10% a year, then +50%
+    assert row.growth == pytest.approx(1.815 ** (1 / 3) - 1)
     assert row.growth_before_latest == pytest.approx(0.10)
-    assert row.growth_3y == pytest.approx(1.815 ** (1 / 3) - 1)
-    assert row.growth == pytest.approx(0.10)
+    assert row.latest_year_growth == pytest.approx(0.50)
 
 
-def test_a_dip_in_the_latest_year_keeps_the_lower_three_year_rate(con):
+def test_a_dip_in_the_latest_year_stays_in_the_growth_rate(con):
     row = _three_years(con, 1_000_000, 1_210_000, 1_100_000)   # +10% a year, then -9%
     assert row.growth == pytest.approx(1.1 ** (1 / 3) - 1)
