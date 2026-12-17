@@ -116,3 +116,29 @@ def test_codes_without_a_match_are_reported_largest_first(tmp_path):
     unmatched = build_database(tmp_path / "raw", tmp_path / "db.duckdb")
 
     assert unmatched == [("ZZZ", 60000), ("YYY", 1200)]
+
+
+def test_code_override_lets_traffic_match_a_renamed_airport(tmp_path, monkeypatch):
+    monkeypatch.setattr("airport_agent.load.CODE_OVERRIDES", {"KAAA": "OLD"})
+    write_raw(tmp_path / "raw", t100=[{**row, "ORIGIN": "OLD"} for row in t100_rows(EARLIER + LATEST)])
+
+    unmatched = build_database(tmp_path / "raw", tmp_path / "db.duckdb")
+
+    con = duckdb.connect(str(tmp_path / "db.duckdb"), read_only=True)
+    assert con.execute("select name from airports where code='OLD'").fetchone() == ("Alpha",)
+    assert con.execute("select count(*) from airports where code='AAA'").fetchone() == (0,)
+    assert unmatched == []
+
+
+def test_an_airport_that_changed_code_mid_window_is_one_airport(tmp_path, monkeypatch):
+    monkeypatch.setattr("airport_agent.load.CODE_OVERRIDES", {"KAAA": "OLD"})
+    monkeypatch.setattr("airport_agent.load.BTS_CODE_ALIASES", {"NEW": "OLD"})
+    t100 = [{**row, "ORIGIN": "NEW" if row["MONTH"] > 6 else "OLD"} for row in t100_rows(EARLIER + LATEST)]
+    flights = [{**flight(m), "Origin": "NEW"} for m in LATEST]
+
+    con = build(tmp_path, t100=t100, ontime=flights)
+
+    assert con.execute("select count(*) from segments where origin='NEW'").fetchone() == (0,)
+    assert con.execute("select count(distinct month) from segments where origin='OLD' and year=2026").fetchone()[0] == 8
+    assert con.execute("select count(*) from ontime where airport='NEW'").fetchone() == (0,)
+    assert con.execute("select count(*) from ontime where airport='OLD'").fetchone()[0] == 12

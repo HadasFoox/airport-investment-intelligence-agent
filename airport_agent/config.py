@@ -12,3 +12,11 @@ MODEL = "gemini-3.8-flash"
 
 AIRFIELD_WEIGHTS = {"taxi_out_min": 0.35, "nas_delay_share": 0.35, "flights_per_runway_day": 0.30}
 TERMINAL_WEIGHTS = {"growth": 0.60, "load_factor": 0.40}
+
+# BTS and OurAirports sometimes disagree on a code (OurAirports renamed Palm Beach's
+# airport and gave it a new code; BTS still reports it as PBI). Maps OurAirports ident -> BTS code.
+CODE_OVERRIDES = {"KPBI": "PBI"}
+
+# BTS switched Palm Beach from PBI to DJT partway through the latest window.
+# Traffic under either code is the same airport; PBI is the code analysts know.
+BTS_CODE_ALIASES = {"DJT": "PBI"}

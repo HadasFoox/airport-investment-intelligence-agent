@@ -6,7 +6,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from airport_agent.config import MIN_RUNWAY_FT
+from airport_agent.config import BTS_CODE_ALIASES, CODE_OVERRIDES, MIN_RUNWAY_FT
 
 T100_COLUMNS = ["YEAR", "MONTH", "ORIGIN", "DEST", "CLASS",
                 "DEPARTURES_PERFORMED", "SEATS", "PASSENGERS", "DISTANCE"]
@@ -58,7 +58,8 @@ def _read_t100(raw_dir: Path) -> pd.DataFrame:
     values = ["DEPARTURES_PERFORMED", "SEATS", "PASSENGERS"]
     parts = [chunk.groupby(keys, as_index=False)[values].sum()
              for path in _files(raw_dir / "t100")
-             for chunk in _read(path, T100_COLUMNS)]
+             for chunk in _read(path, T100_COLUMNS)
+             for chunk in [chunk.replace({"ORIGIN": BTS_CODE_ALIASES, "DEST": BTS_CODE_ALIASES})]]
     return pd.concat(parts).groupby(keys, as_index=False)[values].sum()
 
 
@@ -92,6 +93,7 @@ def _ontime(raw_dir: Path, window: range) -> pd.DataFrame:
     parts, found = [], set()
     for path in _files(raw_dir / "ontime"):
         for chunk in _read(path, ONTIME_COLUMNS):
+            chunk = chunk.replace({"Origin": BTS_CODE_ALIASES, "Dest": BTS_CODE_ALIASES})
             index = chunk.Year * 12 + chunk.Month - 1
             chunk = chunk[index.isin(window)]
             found.update(index[index.isin(window)])
@@ -118,6 +120,7 @@ def _airports(raw_dir: Path) -> pd.DataFrame:
     open_runways = usable.groupby("airport_ident").size()
 
     airports = pd.concat(_read(raw_dir / "airports.csv", AIRPORT_COLUMNS))
+    airports["iata_code"] = airports.ident.map(CODE_OVERRIDES).fillna(airports.iata_code)
     airports = airports[airports.iata_code.notna() & (airports.type != "closed")]
     # One row per code, preferring the airport with scheduled service.
     airports = airports.sort_values("scheduled_service", ascending=False, kind="stable")
