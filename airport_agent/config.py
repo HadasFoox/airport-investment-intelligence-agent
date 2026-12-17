@@ -2,7 +2,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RAW_DIR = ROOT / "data" / "raw"
+RAW_DIR = ROOT / "data" / "cache"  # files fetched by scripts/refresh.py
 DB_PATH = ROOT / "data" / "airports.duckdb"
 
 MIN_PASSENGERS = 500_000  # smaller airports get figures but no score
