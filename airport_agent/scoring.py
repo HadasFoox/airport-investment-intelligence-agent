@@ -2,7 +2,8 @@
 import pandas as pd
 
 from airport_agent.config import (AIRFIELD_WEIGHTS, CANDIDATE_MIN_SCORE, FLAT_RATIO, JUMP_MIN_GAP,
-                                  JUMP_RATIO, MIN_PASSENGERS, PROJECTION_YEARS, TERMINAL_WEIGHTS)
+                                  JUMP_RATIO, MIN_PASSENGERS, PARTIAL_MAX_MISSING, PROJECTION_YEARS,
+                                  TERMINAL_WEIGHTS)
 
 INGREDIENTS = [*AIRFIELD_WEIGHTS, *TERMINAL_WEIGHTS]
 LABELS = {
@@ -102,13 +103,25 @@ def rank_candidates(scored: pd.DataFrame, codes: list[str] | None = None) -> pd.
     return candidates.sort_values("extra_passengers_projected", ascending=False)
 
 
-def partial_candidates(scored: pd.DataFrame, codes: list[str] | None = None) -> pd.DataFrame:
-    """Airports that are growing and look under pressure on the score they do have,
-    but lack data for the other one. Listed apart from the candidates, never mixed in."""
-    partial = scored[scored.eligible & scored.no_score_reason.notna() & (scored.growth > 0)
-                     & ((scored.airfield_score > CANDIDATE_MIN_SCORE) | (scored.terminal_score > CANDIDATE_MIN_SCORE))]
+def partial_candidates(scored: pd.DataFrame, codes: list[str] | None = None, limit: int = 5) -> pd.DataFrame:
+    """Airports with missing data that are still worth a look, listed apart from the candidates.
+
+    Only airports that are growing, lack at most PARTIAL_MAX_MISSING ingredients, have every
+    score they do have above CANDIDATE_MIN_SCORE, and would rank among the top `limit`
+    results by extra passengers (any amount when fewer than `limit` candidates exist).
+    """
+    missing = scored[INGREDIENTS].isna().sum(axis=1)
+    airfield, terminal = scored.airfield_score, scored.terminal_score
+    partial = scored[scored.eligible & (missing >= 1) & (missing <= PARTIAL_MAX_MISSING)
+                     & (scored.growth > 0)
+                     & (airfield.isna() | (airfield > CANDIDATE_MIN_SCORE))
+                     & (terminal.isna() | (terminal > CANDIDATE_MIN_SCORE))
+                     & (airfield.notna() | terminal.notna())]
     if codes is not None:
         partial = partial[partial.index.isin(codes)]
+    candidates = rank_candidates(scored, codes)
+    cutoff = candidates.extra_passengers_projected.iloc[limit - 1] if len(candidates) >= limit else 0
+    partial = partial[partial.extra_passengers_projected >= cutoff]
     return partial.sort_values("extra_passengers_projected", ascending=False)
 
 

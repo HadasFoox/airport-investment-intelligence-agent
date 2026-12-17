@@ -194,3 +194,36 @@ def test_the_candidate_score_threshold_comes_from_the_settings(monkeypatch):
     assert score_airports(frame(rows)).loc["BOTH", "is_candidate"]
     monkeypatch.setattr("airport_agent.scoring.CANDIDATE_MIN_SCORE", 100)
     assert not score_airports(frame(rows)).loc["BOTH", "is_candidate"]
+
+
+def _missing(*names):
+    return {name: None for name in names}
+
+
+def test_an_airport_missing_more_than_the_allowed_ingredients_is_never_listed():
+    scored = score_airports(frame({
+        "FULL": {**HOT, "growth": 0.10},
+        "ONE_MISSING": {**_missing("taxi_out_min"), "growth": 0.09, "load_factor": 0.9},
+        "TWO_MISSING": {**_missing("taxi_out_min", "nas_delay_share"), "growth": 0.09, "load_factor": 0.9},
+        "LOW": {**COLD}}))
+    assert list(partial_candidates(scored).index) == ["ONE_MISSING"]
+
+
+def test_a_listed_airport_needs_the_scores_it_has_to_be_high():
+    scored = score_airports(frame({
+        "FULL": {**HOT, "growth": 0.10},
+        "HIGH": {**_missing("taxi_out_min"), "growth": 0.09, "load_factor": 0.9},
+        "LOW_SCORE": {**_missing("taxi_out_min"), "growth": 0.002, "load_factor": 0.2},
+        "COLD": {**COLD}}))
+    assert list(partial_candidates(scored).index) == ["HIGH"]
+
+
+def test_a_listed_airport_must_rank_among_the_results_being_shown():
+    rows = {f"BIG{i}": {**HOT, "passengers": 50_000_000 - i * 1_000_000, "growth": 0.10} for i in range(3)}
+    rows["SMALL_GAP"] = {**_missing("taxi_out_min"), "growth": 0.09, "load_factor": 0.9, "passengers": 600_000}
+    rows["BIG_GAP"] = {**_missing("taxi_out_min"), "growth": 0.09, "load_factor": 0.9, "passengers": 90_000_000}
+    rows["LOW"] = {**COLD}
+    scored = score_airports(frame(rows))
+    assert len(rank_candidates(scored)) == 3
+    assert list(partial_candidates(scored, limit=3).index) == ["BIG_GAP"]       # SMALL_GAP would not make the top 3
+    assert set(partial_candidates(scored, limit=5).index) == {"BIG_GAP", "SMALL_GAP"}  # fewer than 5 candidates: any size
