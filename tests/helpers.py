@@ -17,9 +17,9 @@ def new_db() -> duckdb.DuckDBPyConnection:
     return con
 
 
-def airport(con, code, country="US", state="MA", runways=2, name=None):
-    con.execute("insert into airports values (?, ?, 'City', ?, ?, 0, 0, ?)",
-                [code, name or code, state, country, runways])
+def airport(con, code, country="US", state="MA", runways=2, name=None, city="City", lat=40.0, lon=-70.0):
+    con.execute("insert into airports values (?, ?, ?, ?, ?, ?, ?, ?)",
+                [code, name or code, city, state, country, lat, lon, runways])
 
 
 def traffic(con, origin, dest, months=LATEST, cls="F", dep=10, seats=1000, pax=800, dist=300):
