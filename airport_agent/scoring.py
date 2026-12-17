@@ -25,6 +25,14 @@ def _rank_0_to_100(values: pd.Series) -> pd.Series:
     return (values.rank(method="average") - 1) / (count - 1) * 100
 
 
+def _checked(weights: dict[str, float], defaults: dict[str, float], which: str) -> dict[str, float]:
+    if set(weights) != set(defaults):
+        raise ValueError(f"The {which} weights must be given for exactly: {', '.join(defaults)}")
+    if any(w < 0 for w in weights.values()) or abs(sum(weights.values()) - 1) > 1e-6:
+        raise ValueError(f"The {which} weights must not be negative and must add up to 1")
+    return weights
+
+
 def _weighted(ranks: pd.DataFrame, weights: dict[str, float]) -> pd.Series:
     """Weighted sum of ranks; NaN when any ingredient is missing."""
     return sum(ranks[f"rank_{name}"] * weight for name, weight in weights.items())
@@ -59,14 +67,20 @@ def _trend_note(row: pd.Series) -> str | None:
     return None
 
 
-def score_airports(metrics: pd.DataFrame) -> pd.DataFrame:
-    """Add ranks, both scores, the five-year payoff and the candidate flag."""
+def score_airports(metrics: pd.DataFrame, airfield_weights: dict[str, float] | None = None,
+                   terminal_weights: dict[str, float] | None = None) -> pd.DataFrame:
+    """Add ranks, both scores, the five-year payoff and the candidate flag.
+
+    Weights default to the settings; a conversation may pass its own.
+    """
+    airfield = _checked(airfield_weights or AIRFIELD_WEIGHTS, AIRFIELD_WEIGHTS, "airfield")
+    terminal = _checked(terminal_weights or TERMINAL_WEIGHTS, TERMINAL_WEIGHTS, "terminal")
     scored = metrics.copy()
     scored["eligible"] = (scored.country == "US") & (scored.passengers >= MIN_PASSENGERS)
     for name in INGREDIENTS:
         scored[f"rank_{name}"] = _rank_0_to_100(scored[name].where(scored.eligible))
-    scored["airfield_score"] = _weighted(scored, AIRFIELD_WEIGHTS)
-    scored["terminal_score"] = _weighted(scored, TERMINAL_WEIGHTS)
+    scored["airfield_score"] = _weighted(scored, airfield)
+    scored["terminal_score"] = _weighted(scored, terminal)
     scored["no_score_reason"] = pd.Series(
         [_reason(row) for _, row in scored.iterrows()], index=scored.index, dtype=object)
 

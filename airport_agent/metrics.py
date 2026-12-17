@@ -2,9 +2,27 @@
 import duckdb
 import pandas as pd
 
-from airport_agent.config import LONG_HAUL_MILES
+from airport_agent.config import LONG_HAUL_MILES, MIN_RUNWAY_FT
 
 PASSENGER_CLASSES = ("F", "L")  # scheduled and non-scheduled passenger; G and P are cargo
+
+
+class StaleDatabase(ValueError):
+    """The stored figures were built with different rules from the current settings."""
+
+
+def build_info(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
+    """What the database was built from: the month the data runs through and the rules used."""
+    return dict(con.execute("select key, value from build_info").fetchall())
+
+
+def stored_metrics(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """The per-airport figures saved at build time, so questions do not recalculate them."""
+    if build_info(con).get("min_runway_ft") != str(MIN_RUNWAY_FT):
+        raise StaleDatabase(
+            "The database was built with a different runway rule; rebuild it with "
+            "`python scripts/build_db.py`.")
+    return con.execute("select * from airport_metrics").df().set_index("code")
 
 
 def latest_window(con: duckdb.DuckDBPyConnection) -> tuple[int, int]:

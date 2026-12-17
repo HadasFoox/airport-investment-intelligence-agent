@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from airport_agent.load import build_database
+from airport_agent.metrics import StaleDatabase, airport_metrics, build_info, stored_metrics
 
 LATEST = [(2025, m) for m in range(9, 13)] + [(2026, m) for m in range(1, 9)]
 YEAR_AGO = [(year - 1, month) for year, month in LATEST]
@@ -143,3 +144,21 @@ def test_an_airport_that_changed_code_mid_window_is_one_airport(tmp_path, monkey
     assert con.execute("select count(distinct month) from segments where origin='OLD' and year=2026").fetchone()[0] == 8
     assert con.execute("select count(*) from ontime where airport='NEW'").fetchone() == (0,)
     assert con.execute("select count(*) from ontime where airport='OLD'").fetchone()[0] == 12
+
+
+def test_metrics_are_stored_at_build_time_and_match_the_calculation(tmp_path):
+    con = build(tmp_path)
+    pd.testing.assert_frame_equal(stored_metrics(con), airport_metrics(con), check_dtype=False)
+
+
+def test_the_build_records_what_it_was_built_from(tmp_path):
+    info = build_info(build(tmp_path))
+    assert info["data_through"] == "2026-08"
+    assert info["min_runway_ft"] == "5000"
+
+
+def test_a_database_built_with_other_rules_is_refused(tmp_path, monkeypatch):
+    con = build(tmp_path)
+    monkeypatch.setattr("airport_agent.metrics.MIN_RUNWAY_FT", 6000)
+    with pytest.raises(StaleDatabase, match="rebuild"):
+        stored_metrics(con)

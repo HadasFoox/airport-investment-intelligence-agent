@@ -7,6 +7,7 @@ import duckdb
 import pandas as pd
 
 from airport_agent.config import BTS_CODE_ALIASES, CODE_OVERRIDES, MIN_RUNWAY_FT
+from airport_agent.metrics import airport_metrics, latest_window
 
 T100_COLUMNS = ["YEAR", "MONTH", "ORIGIN", "DEST", "CLASS",
                 "DEPARTURES_PERFORMED", "SEATS", "PASSENGERS", "DISTANCE"]
@@ -157,6 +158,14 @@ def build_database(raw_dir: Path, db_path: Path) -> list[tuple[str, int]]:
             con.register("frame", frame)
             con.execute(f"create table {name} as select * from frame")
             con.unregister("frame")
+        # The figures per airport only change when the data does, so they are saved here.
+        metrics = airport_metrics(con).reset_index()
+        con.register("metrics", metrics)
+        con.execute("create table airport_metrics as select * from metrics")
+        year, month = latest_window(con)
+        con.execute("create table build_info(key varchar, value varchar)")
+        con.executemany("insert into build_info values (?, ?)", [
+            ("data_through", f"{year}-{month:02d}"), ("min_runway_ft", str(MIN_RUNWAY_FT))])
     partial.replace(db_path)
 
     known = set(tables["airports"].code)

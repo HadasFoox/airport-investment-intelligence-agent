@@ -161,3 +161,23 @@ def test_typical_values_are_medians_of_eligible_airports_only():
     scored = score_airports(frame({"A": {"taxi_out_min": 10}, "B": {"taxi_out_min": 20}, "C": {"taxi_out_min": 60},
                                    "S": {"passengers": 1_000, "taxi_out_min": 500}}))
     assert typical(scored)["taxi_out_min"] == 20
+
+
+def test_weights_can_be_chosen_for_one_conversation_without_touching_the_defaults():
+    rows = {"A": {"taxi_out_min": 10, "nas_delay_share": 0.3}, "B": {"taxi_out_min": 20, "nas_delay_share": 0.2},
+            "C": {"taxi_out_min": 30, "nas_delay_share": 0.1}}
+    taxi_only = {"taxi_out_min": 1.0, "nas_delay_share": 0.0, "flights_per_runway_day": 0.0}
+    custom = score_airports(frame(rows), airfield_weights=taxi_only)
+    default = score_airports(frame(rows))
+    assert list(custom.airfield_score) == [0, 50, 100]
+    assert list(default.airfield_score) != [0, 50, 100]
+
+
+@pytest.mark.parametrize("weights", [
+    {"taxi_out_min": 0.5, "nas_delay_share": 0.4, "flights_per_runway_day": 0.3},   # adds to 1.2
+    {"taxi_out_min": 1.0},                                                          # ingredients missing
+    {"taxi_out_min": 1.1, "nas_delay_share": -0.1, "flights_per_runway_day": 0.0},  # negative
+])
+def test_weights_that_do_not_add_up_are_refused(weights):
+    with pytest.raises(ValueError, match="weights"):
+        score_airports(frame({"A": {}}), airfield_weights=weights)
