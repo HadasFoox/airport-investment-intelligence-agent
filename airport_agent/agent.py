@@ -33,6 +33,7 @@ congested, what most likely drives the demand. If the figures do not settle the 
 - Then explain why, in one short bullet per airport or per reason. In each, give the few figures that decide \
 the matter and what it means for an investor (for example how a figure compares with the typical airport).
 - In each bullet give at most three figures, the ones that differ most from typical.
+- Give reasons only from the figures; never add outside explanations.
 - Every figure you have is also shown under your answer, so do not list them all. Be concise and direct: aim \
 for 100 to 180 words (under 200 unless comparing 3+ airports). End with the one or two caveats that matter \
 most, in a single short paragraph.
