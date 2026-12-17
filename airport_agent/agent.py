@@ -1,6 +1,11 @@
 """One question in, one answer out: Gemini picks the tools, the tools do the numbers."""
+import os
+from collections.abc import Mapping
+
 import duckdb
 import httpx2
+from dotenv import load_dotenv
+from google import genai
 from google.genai import errors, types
 
 from airport_agent import config
@@ -37,6 +42,26 @@ recommendation. If it says live data is unavailable, say that and carry on.
 - If an airport or region is not found, say so and ask what they meant. Politely decline questions that are \
 not about airports and air traffic.
 """
+
+
+KEY_NAMES = ("GEMINI_API_KEY", "GOOGLE_AI_API_KEY", "GOOGLE_API_KEY")
+
+
+class MissingKey(RuntimeError):
+    """There is no Gemini API key to use."""
+
+
+def api_key(environment: Mapping[str, str]) -> str:
+    for name in KEY_NAMES:
+        if environment.get(name, "").strip():
+            return environment[name].strip()
+    raise MissingKey(f"No Gemini API key found. Put {KEY_NAMES[0]}=<your key> in the .env file.")
+
+
+def make_client() -> genai.Client:
+    """The Gemini client, using the key from the environment or the project's .env file."""
+    load_dotenv(config.ROOT / ".env")
+    return genai.Client(api_key=api_key(os.environ))
 
 
 def _contents(history: list[dict], question: str) -> list[types.Content]:

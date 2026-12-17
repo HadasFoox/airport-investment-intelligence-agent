@@ -1,6 +1,6 @@
 """Ask the agent the benchmark questions for real and list any number in a reply the tools never gave.
 
-Needs GEMINI_API_KEY in .env (never printed). Makes real Gemini calls, and OpenSky calls for live counts.
+Needs a Gemini key in .env (never printed). Makes real Gemini calls, and OpenSky calls for live counts.
 Usage: python scripts/check_answers.py
 """
 import json
@@ -28,15 +28,12 @@ def unmatched(reply: str, evidence: list[dict]) -> list[str]:
 
 def main() -> None:
     import duckdb
-    from dotenv import load_dotenv
-    from google import genai
 
     from airport_agent import config
-    from airport_agent.agent import answer
+    from airport_agent.agent import answer, make_client
     from airport_agent.live import LiveFeed
 
-    load_dotenv()
-    client = genai.Client()  # reads GEMINI_API_KEY from the environment
+    client = make_client()
     con = duckdb.connect(str(config.DB_PATH), read_only=True)
     chats = [([], question) for question in QUESTIONS]
     for history, question in chats:
