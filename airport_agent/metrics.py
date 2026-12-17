@@ -65,7 +65,12 @@ def _latest_year_growth(now: pd.Series, year_ago: pd.Series) -> pd.Series:
 def airport_metrics(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     """One row per airport, indexed by code. Missing figures are NaN, never 0."""
     frame = con.execute(_METRICS_SQL).df().set_index("code")
-    frame["growth"] = _yearly_growth(frame.passengers, frame.passengers_earlier)
+    frame["growth_3y"] = _yearly_growth(frame.passengers, frame.passengers_earlier)
+    # Yearly rate over the two years before the latest one (three years ago to a year ago).
+    ratio = frame.passengers_year_ago / frame.passengers_earlier.where(frame.passengers_earlier > 0)
+    frame["growth_before_latest"] = ratio ** (1 / 2) - 1
+    # The rate used for scoring and projection: a surge in the latest year does not lift it.
+    frame["growth"] = frame[["growth_3y", "growth_before_latest"]].min(axis=1)
     frame["latest_year_growth"] = _latest_year_growth(frame.passengers, frame.passengers_year_ago)
     frame["flight_growth"] = _yearly_growth(frame.flights_per_year, frame.flights_earlier)
     runways = frame.open_runways.where(frame.open_runways > 0)

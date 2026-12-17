@@ -3,10 +3,10 @@ import math
 import pandas as pd
 import pytest
 
-from airport_agent.scoring import rank_candidates, score_airports, typical
+from airport_agent.scoring import partial_candidates, rank_candidates, score_airports, typical
 
 BASE = dict(country="US", passengers=2_000_000, passengers_earlier=1_800_000, flights_per_year=20_000,
-            flights_earlier=18_000, growth=0.03, latest_year_growth=0.03, flight_growth=0.03, load_factor=0.8,
+            flights_earlier=18_000, growth=0.03, growth_3y=0.03, growth_before_latest=0.03, latest_year_growth=0.03, flight_growth=0.03, load_factor=0.8,
             taxi_out_min=15.0, nas_delay_share=0.1, flights_per_runway_day=100.0)
 
 
@@ -73,16 +73,19 @@ def test_a_missing_ingredient_removes_only_its_own_score_and_says_why():
     assert scored.loc["B", "no_score_reason"] is None
 
 
-def test_candidates_need_growth_and_a_score_above_the_middle_and_say_what_to_renovate():
-    rows = {"T": {"growth": 0.05, "load_factor": 0.9, "taxi_out_min": 20, "nas_delay_share": 0.2, "flights_per_runway_day": 50},
-            "L": {"growth": 0.02, "load_factor": 0.6, "taxi_out_min": 10, "nas_delay_share": 0.1, "flights_per_runway_day": 50},
-            "A": {"growth": 0.01, "load_factor": 0.7, "taxi_out_min": 30, "nas_delay_share": 0.3, "flights_per_runway_day": 150},
-            "Z": {"growth": 0.0, "load_factor": 0.95, "taxi_out_min": 40, "nas_delay_share": 0.4, "flights_per_runway_day": 200}}
+HOT = {"load_factor": 0.9, "taxi_out_min": 40, "nas_delay_share": 0.4, "flights_per_runway_day": 300}
+COLD = {"growth": 0.001, "growth_3y": 0.001, "growth_before_latest": 0.001, "load_factor": 0.1}
+
+
+def test_a_candidate_needs_both_scores_above_the_middle_and_growth():
+    rows = {"BOTH": {**HOT, "growth": 0.05},
+            "TERMINAL_ONLY": {"growth": 0.04, "load_factor": 0.85},
+            "AIRFIELD_ONLY": {**HOT, "growth": 0.001, "load_factor": 0.1},
+            "NO_GROWTH": {**HOT, "growth": 0.0},
+            "LOW": {**COLD}}
     scored = score_airports(frame(rows))
-    assert list(scored.is_candidate) == [True, False, True, False]  # Z has zero growth
-    assert scored.loc["T", "needs"] == "Terminal"
-    assert scored.loc["A", "needs"] == "Airfield"
-    assert scored.loc["L", "needs"] is None
+    assert scored.loc["BOTH", "airfield_score"] > 50 and scored.loc["BOTH", "terminal_score"] > 50
+    assert list(scored.is_candidate) == [True, False, False, False, False]
 
 
 def test_both_scores_exactly_in_the_middle_is_not_a_candidate():
@@ -90,37 +93,67 @@ def test_both_scores_exactly_in_the_middle_is_not_a_candidate():
 
 
 def test_candidates_are_ordered_by_extra_passengers_and_can_be_limited_to_some_airports():
-    hot = {"load_factor": 0.9, "taxi_out_min": 40, "nas_delay_share": 0.4, "flights_per_runway_day": 300}
     scored = score_airports(frame({
-        "SMALL_FAST": {**hot, "passengers": 600_000, "growth": 0.20},   # +149% but only ~0.9M extra
-        "BIG_SLOW": {**hot, "passengers": 40_000_000, "growth": 0.02},  # +10% but ~4.2M extra
-        "MID": {**hot, "passengers": 2_000_000, "growth": 0.10},        # +61% and ~1.2M extra
-        "D": {"growth": 0.001, "load_factor": 0.1}}))
+        "SMALL_FAST": {**HOT, "passengers": 600_000, "growth": 0.20},   # +149% but only ~0.9M extra
+        "BIG_SLOW": {**HOT, "passengers": 40_000_000, "growth": 0.10},  # ~24M extra
+        "MID": {**HOT, "passengers": 2_000_000, "growth": 0.15},        # +101% and ~2.0M extra
+        "D1": {**COLD}, "D2": {**COLD}, "D3": {**COLD}}))
     assert list(rank_candidates(scored).index) == ["BIG_SLOW", "MID", "SMALL_FAST"]
     assert list(rank_candidates(scored, ["MID", "SMALL_FAST"]).index) == ["MID", "SMALL_FAST"]
-    assert rank_candidates(scored, ["D"]).empty
+    assert rank_candidates(scored, ["D1"]).empty
     assert rank_candidates(scored, ["NOPE"]).empty
 
 
+def test_airports_missing_a_score_are_listed_separately_not_as_candidates():
+    scored = score_airports(frame({
+        "FULL": {**HOT, "growth": 0.10},
+        "PARTIAL": {"taxi_out_min": None, "growth": 0.09, "load_factor": 0.9, "passengers": 3_000_000},
+        "WEAK": {"taxi_out_min": None, **COLD},
+        "SMALL": {"taxi_out_min": None, "growth": 0.2, "load_factor": 0.9, "passengers": 100_000},
+        "LOW": {**COLD}}))
+    assert list(rank_candidates(scored).index) == ["FULL"]
+    partial = partial_candidates(scored)
+    assert list(partial.index) == ["PARTIAL"]
+    assert "taxi-out time" in partial.loc["PARTIAL", "no_score_reason"]
+    assert list(partial_candidates(scored, ["FULL", "WEAK"]).index) == []
+
+
 def test_a_dip_in_the_latest_year_keeps_the_airport_but_adds_a_note():
-    hot = {"load_factor": 0.9, "taxi_out_min": 40, "nas_delay_share": 0.4, "flights_per_runway_day": 300}
-    scored = score_airports(frame({"BOS": {**hot, "growth": 0.023, "latest_year_growth": -0.016}, "X": {}}))
+    scored = score_airports(frame({"BOS": {**HOT, "growth": 0.023, "growth_3y": 0.023, "latest_year_growth": -0.016},
+                                   "X": {**COLD}}))
     assert scored.loc["BOS", "is_candidate"]
     assert scored.loc["BOS", "trend_note"] == (
         "Passengers fell 1.6% in the latest year, after growing 2.3% a year over three years")
 
 
 def test_a_flattening_latest_year_keeps_the_airport_but_adds_a_note():
-    hot = {"load_factor": 0.9, "taxi_out_min": 40, "nas_delay_share": 0.4, "flights_per_runway_day": 300}
-    scored = score_airports(frame({"HVN": {**hot, "growth": 0.15, "latest_year_growth": 0.016}, "X": {}}))
+    scored = score_airports(frame({"HVN": {**HOT, "growth": 0.15, "growth_3y": 0.15, "latest_year_growth": 0.016},
+                                   "X": {**COLD}}))
     assert scored.loc["HVN", "is_candidate"]
     assert scored.loc["HVN", "trend_note"] == (
         "Growth slowed to 1.6% in the latest year, against 15.0% a year over three years")
 
 
+def test_a_sharp_jump_is_flagged_and_the_projection_uses_the_steadier_rate():
+    scored = score_airports(frame({"CAK": {**HOT, "passengers": 1_000_000, "growth": 0.10, "growth_3y": 0.22,
+                                           "growth_before_latest": 0.10, "latest_year_growth": 0.50},
+                                   "X": {**COLD}}))
+    assert scored.loc["CAK", "trend_note"] == (
+        "Growth jumped to 50.0% in the latest year, against 10.0% a year earlier; "
+        "the score and the projection use the steadier earlier rate")
+    assert scored.loc["CAK", "growth_5y"] == pytest.approx(1.1**5 - 1)
+
+
+@pytest.mark.parametrize("latest, before", [(0.12, 0.10), (0.03, 0.01), (0.04, 0.03)])
+def test_a_modest_rise_is_not_a_jump(latest, before):
+    row = score_airports(frame({"A": {"growth": before, "growth_3y": before,
+                                      "growth_before_latest": before, "latest_year_growth": latest}})).loc["A"]
+    assert row.trend_note is None
+
+
 def test_a_healthy_or_unknown_latest_year_has_no_note():
-    scored = score_airports(frame({"A": {"growth": 0.05, "latest_year_growth": 0.04},
-                                   "B": {"growth": 0.05, "latest_year_growth": None}}))
+    scored = score_airports(frame({"A": {"growth": 0.05, "growth_3y": 0.05, "latest_year_growth": 0.04},
+                                   "B": {"growth": 0.05, "growth_3y": 0.05, "latest_year_growth": None}}))
     assert scored.loc["A", "trend_note"] is None and scored.loc["B", "trend_note"] is None
 
 

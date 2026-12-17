@@ -1,7 +1,8 @@
 """The two pressure scores, the investment candidates and the typical-airport reference."""
 import pandas as pd
 
-from airport_agent.config import AIRFIELD_WEIGHTS, FLAT_RATIO, MIN_PASSENGERS, TERMINAL_WEIGHTS
+from airport_agent.config import (AIRFIELD_WEIGHTS, FLAT_RATIO, JUMP_MIN_GAP, JUMP_RATIO,
+                                  MIN_PASSENGERS, TERMINAL_WEIGHTS)
 
 YEARS_AHEAD = 5
 MIDDLE = 50
@@ -39,9 +40,15 @@ def _reason(row: pd.Series) -> str | None:
 
 
 def _trend_note(row: pd.Series) -> str | None:
-    """Flag a latest year that dipped or flattened against the three-year trend."""
-    growth, latest = row.growth, row.latest_year_growth
-    if pd.isna(growth) or pd.isna(latest) or growth <= 0:
+    """Flag a latest year that jumped, dipped or flattened against the earlier trend."""
+    growth, latest, before = row.growth_3y, row.latest_year_growth, row.growth_before_latest
+    if pd.isna(latest):
+        return None
+    if (not pd.isna(before) and latest > JUMP_RATIO * max(before, 0)
+            and latest - before > JUMP_MIN_GAP):
+        return (f"Growth jumped to {latest:.1%} in the latest year, against {before:.1%} a year earlier; "
+                "the score and the projection use the steadier earlier rate")
+    if pd.isna(growth) or growth <= 0:
         return None
     if latest < 0:
         return (f"Passengers fell {abs(latest):.1%} in the latest year, "
@@ -70,11 +77,7 @@ def score_airports(metrics: pd.DataFrame) -> pd.DataFrame:
 
     airfield_high = scored.airfield_score > MIDDLE
     terminal_high = scored.terminal_score > MIDDLE
-    scored["is_candidate"] = scored.eligible & (scored.growth > 0) & (airfield_high | terminal_high)
-    needs = pd.Series("Airfield", index=scored.index, dtype=object)
-    needs[terminal_high & ~airfield_high] = "Terminal"
-    needs[terminal_high & airfield_high] = "Terminal and airfield"
-    scored["needs"] = needs.where(scored.is_candidate, None).astype(object)
+    scored["is_candidate"] = scored.eligible & (scored.growth > 0) & airfield_high & terminal_high
     scored["trend_note"] = pd.Series(
         [_trend_note(row) for _, row in scored.iterrows()], index=scored.index, dtype=object)
     return scored
@@ -86,6 +89,16 @@ def rank_candidates(scored: pd.DataFrame, codes: list[str] | None = None) -> pd.
     if codes is not None:
         candidates = candidates[candidates.index.isin(codes)]
     return candidates.sort_values("extra_passengers_5y", ascending=False)
+
+
+def partial_candidates(scored: pd.DataFrame, codes: list[str] | None = None) -> pd.DataFrame:
+    """Airports that are growing and look under pressure on the score they do have,
+    but lack data for the other one. Listed apart from the candidates, never mixed in."""
+    partial = scored[scored.eligible & scored.no_score_reason.notna() & (scored.growth > 0)
+                     & ((scored.airfield_score > MIDDLE) | (scored.terminal_score > MIDDLE))]
+    if codes is not None:
+        partial = partial[partial.index.isin(codes)]
+    return partial.sort_values("extra_passengers_5y", ascending=False)
 
 
 def typical(scored: pd.DataFrame) -> dict[str, float]:
