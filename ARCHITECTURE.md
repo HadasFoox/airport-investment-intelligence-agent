@@ -1,0 +1,115 @@
+# Airport Investment Intelligence Agent: Architecture
+
+*Working draft. It will be updated when the project is finished; items marked **(planned)** are not built yet.*
+
+## The question it answers
+
+Where in the US would renovating or expanding an airport terminal pay off, because more flights and passengers are coming? The agent ranks **earning potential from traffic**. It does not estimate profit: it has no construction cost or revenue data.
+
+## How it works
+
+```
+BTS flight data + OurAirports runways
+      │  build script (run when a new month is published)
+      ▼
+DuckDB file: monthly totals and per-airport figures
+      │  Python: scores and rankings
+      ▼
+Five tools ──► Gemini chooses a tool and explains the result ──► analyst
+      ▲
+OpenSky: aircraft around an airport right now (background only)
+```
+
+The interface is a Streamlit chat **(planned)**. Today the agent runs from a terminal.
+
+## Scoring methodology
+
+### Two scores, not one
+
+An airport can be short of runway capacity, short of terminal capacity, or both, and the remedy differs. One blended number would hide which. So each airport gets two scores from 0 to 100.
+
+| Score | Ingredient | What it measures | Weight |
+|---|---|---|---|
+| **Airfield pressure** | Taxi-out time | Average minutes from leaving the gate to take-off | 35% |
+| | Air traffic system delays | Share of arrivals 15+ minutes late with a delay attributed to the air traffic system | 35% |
+| | Flights per runway per day | Flights in and out, divided by runways of 5,000 ft or more | 30% |
+| **Terminal pressure** | Passenger growth | Average yearly growth over three years | 60% |
+| | Load factor | Share of departing seats filled | 40% |
+
+### From raw figures to a score
+
+1. Only US airports (50 states and DC) with at least 500,000 passengers a year are compared: 180 airports.
+2. Each ingredient is ranked among them: the lowest is 0, the highest 100.
+3. A score is the weighted sum of its ranks.
+
+A score says **where an airport stands against other airports**. It is not a percentage of capacity used. A missing ingredient means no score, shown with the reason, never a zero.
+
+### Which airports are candidates
+
+An airport is a candidate when it is growing **and** both scores are above 50. Candidates are ordered by **extra passengers**: current passengers × the last three years' growth rate, repeated for five years.
+
+- This favours size. A large airport growing slowly can outrank a small one growing fast, which matches the goal of added traffic after investment.
+- The latest year is flagged, not overridden, when passengers fell, growth flattened, or growth jumped sharply.
+- An airport missing one ingredient is listed separately, and only when it would rank among the results shown.
+
+### Unmet demand
+
+No public source publishes it. The agent says it is an estimate and reasons from congestion, full flights, growth and legal limits. It gives no unmet-demand number.
+
+### Legal limits
+
+At SNA, DCA, LGA and JFK, rules restrict flights, so demand may not turn into traffic. The answer says so.
+
+## Where AI is used, and where it is not
+
+| Done by Python and SQL (same input, same output) | Done by the AI model (Gemini) |
+|---|---|
+| Loading and cleaning the data | Understanding the question |
+| Every figure, rank, score and projection | Choosing which tool to call |
+| Who is a candidate, and the order | Explaining the result in plain language |
+| Which caveats come with a result | Choosing which caveats matter for the question |
+
+**Guardrails**
+- The model is instructed to quote figures only from tool results, to do no arithmetic, and to call a tool again for each follow-up.
+- The conversation keeps only questions and answers, so figures are looked up fresh.
+- A check script asks the benchmark questions and lists any number in a reply that the tools never returned. In the latest runs there were none.
+
+**What the guardrails do not guarantee.** These rules are instructions, not enforcement. The number check confirms a figure exists, not that it is attached to the right airport. In testing the model once stated a "may be limited" as a certainty; the instructions were tightened.
+
+**Models.** Gemini 3.8 Flash, with 3.5 Flash Lite as a backup when the first is busy or slow. The backup keeps the service answering, at some cost in writing quality.
+
+**AI in development.** The code was written with an AI coding assistant (Claude Code). The scoring rules and design decisions were reviewed and decided by me.
+
+## Key tradeoffs
+
+| Decision | What it gains | What it costs |
+|---|---|---|
+| Data prepared in advance into one DuckDB file | Fast, repeatable answers; works without the data source being up | As fresh as the last build |
+| Ranking airports against each other | No need for capacity figures, which are not public | Says nothing about absolute capacity |
+| Two scores with fixed, visible weights | Explainable, and adjustable in the settings | The weights are judgment, not fitted to past investment results |
+| Both scores above 50 | Short, defensible list | Airports strong on one side only are left out |
+| Projecting three years of growth | Simple and easy to check | A one-off surge or slump carries forward |
+| A plain tool-calling loop, no agent framework | Little code, easy to follow | No built-in planning or saved state |
+| Live data as background only (OpenSky, no key) | Never distorts a ranking; the app works without it | Adds little to the decision; volunteer receivers can undercount |
+
+## Data and its limits
+
+| Source | Used for |
+|---|---|
+| BTS T-100 Segment (All Carriers) | Passengers, flights, seats, distance |
+| BTS On-Time Performance | Taxi-out time, delays |
+| OurAirports | Locations, states, runways |
+| OpenSky Network | Live aircraft counts |
+
+- Data currently runs through September 2026.
+- Taxi-out and delay figures cover US domestic flights of reporting airlines only.
+- There is no data on gates or floor space, so **terminal pressure is the weaker score**.
+- Flights per runway ignores runway layout.
+- On-time data is downloaded by script; T-100 is downloaded by hand. Fetching the BTS data through an API is **(planned)**, pending confirmation of what BTS offers.
+
+## Path to production
+
+- **Data:** a scheduled monthly refresh with checks for missing months and unknown airport codes; a history of builds so rankings can be compared over time.
+- **Better signals:** gate and terminal floor space, construction costs, airline and master-plan data, to move from earning potential to return on investment.
+- **Model quality:** an automated set of questions with expected answers, run on every change; a check that each figure is attached to the right airport.
+- **Service:** user accounts, request logging, cost limits, and a paid live-data provider if live conditions prove useful.
