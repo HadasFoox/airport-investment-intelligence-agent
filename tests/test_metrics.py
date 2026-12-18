@@ -19,10 +19,10 @@ def test_latest_window_is_the_newest_month_in_the_traffic_data(con):
     assert latest_window(con) == (2026, 9)
 
 
-def test_passengers_count_departing_plus_arriving(con):
+def test_passengers_are_those_departing_from_the_airport(con):
     traffic(con, "AAA", "BBB", pax=800)
     traffic(con, "BBB", "AAA", pax=500)
-    assert airport_metrics(con).loc["AAA", "passengers"] == 1300 * 12
+    assert airport_metrics(con).loc["AAA", "passengers"] == 800 * 12
 
 
 def _three_years(con, earlier, year_ago, latest):
@@ -42,10 +42,10 @@ def test_no_earlier_traffic_means_no_growth(con):
     assert math.isnan(airport_metrics(con).loc["AAA", "growth"])
 
 
-def test_flights_per_runway_day_counts_takeoffs_and_landings_of_all_classes(con):
-    traffic(con, "AAA", "BBB", months=[LATEST[0]], dep=300)
-    traffic(con, "BBB", "AAA", months=[LATEST[0]], dep=300, cls="G", seats=0, pax=0)
-    traffic(con, "BBB", "AAA", months=[LATEST[1]], dep=130)
+def test_flights_per_runway_day_counts_departures_of_all_classes(con):
+    traffic(con, "AAA", "BBB", months=[LATEST[0]], dep=600)
+    traffic(con, "AAA", "BBB", months=[LATEST[1]], dep=130, cls="G", seats=0, pax=0)
+    traffic(con, "BBB", "AAA", months=[LATEST[0]], dep=999)
     row = airport_metrics(con).loc["AAA"]
     assert row.flights_per_year == 730
     assert row.flights_per_runway_day == pytest.approx(1.0)  # 730 / 365 days / 2 runways

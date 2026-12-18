@@ -5,7 +5,8 @@ import pytest
 import requests
 
 from airport_agent import sources
-from airport_agent.sources import FetchError, download, fetch_t100_year
+from airport_agent.sources import (FetchError, download, fetch_runways, fetch_t100_year, fetch_traffic,
+                                   latest_traffic_month)
 
 
 def zipped(text="a,b\n1,2\n"):
@@ -18,6 +19,11 @@ def zipped(text="a,b\n1,2\n"):
 class Reply:
     def __init__(self, content=b"", status=200, text="", cut_after=None):
         self.content, self.status_code, self.text, self.cut_after = content, status, text, cut_after
+
+    def json(self):
+        if self.content == b"not json":
+            raise ValueError("not json")
+        return self.content
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -112,3 +118,42 @@ def test_a_changed_web_page_is_reported_clearly(tmp_path, replies):
     with pytest.raises(FetchError, match="may have changed"):
         fetch_t100_year(Session(*replies), 2025, tmp_path / "t100_2025.zip")
     assert not (tmp_path / "t100_2025.zip").exists()
+
+
+def test_the_newest_month_comes_from_the_bts_api():
+    session = Session(Reply([{"latest": "2026-08-01T00:00:00.000"}]))
+    assert latest_traffic_month(session) == (2026, 8)
+
+
+def test_traffic_is_read_page_by_page_from_the_bts_api(tmp_path, monkeypatch):
+    monkeypatch.setattr(sources, "TRAFFIC_PAGE", 2)
+    row = {"origin_airport_code": "BOS", "year": "2026", "reporting_month": "2026-08-01T00:00:00.000",
+           "total_departures": "10", "total_passengers": "800", "total_seats": "1000"}
+    session = Session(Reply([row, row]), Reply([{k: v for k, v in row.items() if k != "total_seats"}]))
+    fetch_traffic(session, (2022, 9), tmp_path / "traffic.csv")
+    lines = (tmp_path / "traffic.csv").read_text().splitlines()
+    assert lines[0] == "year,month,code,departures,passengers,seats"
+    assert lines[1] == "2026,8,BOS,10,800,1000" and lines[3] == "2026,8,BOS,10,800,0" and len(lines) == 4
+    assert "2022-09-01" in session.sent[0][2]["params"]["$where"]
+    assert session.sent[1][2]["params"]["$offset"] == 2
+
+
+def test_runways_are_read_page_by_page_from_the_faa_service(tmp_path):
+    def page(code, more):
+        return Reply({"features": [{"attributes": {"ARPT_ID": code, "RWY_ID": "04/22", "RWY_LEN": 7000}}],
+                      "exceededTransferLimit": more})
+    session = Session(page("BOS", True), page("SFO", False))
+    fetch_runways(session, tmp_path / "runways.csv")
+    assert (tmp_path / "runways.csv").read_text().splitlines() == [
+        "ARPT_ID,RWY_ID,RWY_LEN", "BOS,04/22,7000", "SFO,04/22,7000"]
+
+
+@pytest.mark.parametrize("fetch, reply", [
+    (lambda s, p: latest_traffic_month(s), Reply([])),
+    (lambda s, p: fetch_traffic(s, (2022, 9), p), Reply(b"not json")),
+    (lambda s, p: fetch_runways(s, p), Reply({"error": {"code": 400}})),
+    (lambda s, p: fetch_runways(s, p), Reply(status=500))])
+def test_an_api_that_fails_or_changes_is_reported_and_writes_nothing(tmp_path, fetch, reply):
+    with pytest.raises(FetchError):
+        fetch(Session(*[reply] * sources.ATTEMPTS), tmp_path / "out.csv")
+    assert list(tmp_path.iterdir()) == []

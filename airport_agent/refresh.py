@@ -1,6 +1,5 @@
 """Bring the database up to date: work out what is new, fetch only that, rebuild, report."""
 import zipfile
-from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -11,14 +10,13 @@ from airport_agent.metrics import StaleDatabase, build_info, stored_metrics
 from airport_agent.scoring import score_airports
 
 
-def needed_months(latest: tuple[int, int]) -> dict[int, list[int]]:
-    """For each year, the months the scoring uses: the latest 12, the 12 before, and 12 from three years back."""
+def route_months(latest: tuple[int, int]) -> dict[int, list[int]]:
+    """For each year, the months of route detail used: the latest 12."""
     last = latest[0] * 12 + latest[1] - 1
     months: dict[int, list[int]] = {}
-    for start in (last - 47, last - 23, last - 11):
-        for index in range(start, start + 12):
-            months.setdefault(index // 12, []).append(index % 12 + 1)
-    return {year: sorted(found) for year, found in sorted(months.items())}
+    for index in range(last - 11, last + 1):
+        months.setdefault(index // 12, []).append(index % 12 + 1)
+    return months
 
 
 def _months_in(path: Path) -> set[int]:
@@ -42,39 +40,33 @@ def _state(db_path: Path) -> dict | None:
         return None
 
 
-def refresh(cache: Path, db_path: Path, sources, today: date, everything: bool = False, report=print) -> bool:
+def refresh(cache: Path, db_path: Path, sources, everything: bool = False, report=print) -> bool:
     """Fetch what is missing and rebuild. Returns True when the database changed.
 
-    The newest traffic file is always fetched, because that is how a new month is found.
+    The BTS API is first asked for its newest month, so a run with nothing new costs one request.
     A failed fetch or build leaves the current database as it was.
     """
-    def year_file(year: int) -> Path:
-        return cache / "t100" / f"t100_{year}.zip"
-
     before = _state(db_path)
-    latest, checked = None, []
-    for year in (today.year, today.year - 1):
-        report(f"Checking the newest traffic data ({year})...")
-        sources.t100_year(year, year_file(year))
-        checked.append(year)
-        months = _months_in(year_file(year))
-        if months:
-            latest = (year, int(max(months)))
-            break
-    if latest is None:
-        raise ValueError(f"BTS has no traffic data for {today.year} or {today.year - 1}.")
+    report("Asking the BTS API for its newest month...")
+    latest = sources.latest_traffic_month()
     newest = f"{latest[0]}-{latest[1]:02d}"
     if before and before["data_through"] == newest and not everything:
         report(f"Already up to date: data through {newest}.")
         return False
 
-    for year, months in needed_months(latest).items():
-        if year not in checked and (everything or not set(months) <= _months_in(year_file(year))):
-            report(f"Fetching traffic data for {year}...")
-            sources.t100_year(year, year_file(year))
-    for name in ("airports.csv", "runways.csv"):
-        report(f"Fetching {name}...")
-        sources.airport_file(name, cache / name)
+    last = latest[0] * 12 + latest[1] - 1
+    first = ((last - 47) // 12, (last - 47) % 12 + 1)
+    report("Fetching monthly traffic per airport from the BTS API...")
+    sources.traffic(first, cache / "traffic.csv")
+    report("Fetching runways from the FAA API...")
+    sources.runways(cache / "faa_runways.csv")
+    report("Fetching airport names and locations...")
+    sources.airport_file("airports.csv", cache / "airports.csv")
+    for year, months in route_months(latest).items():
+        target = cache / "t100" / f"t100_{year}.zip"
+        if everything or not set(months) <= _months_in(target):
+            report(f"Downloading route detail for {year}...")
+            sources.t100_year(year, target)
     last = latest[0] * 12 + latest[1] - 1
     for index in range(last - 11, last + 1):
         year, month = index // 12, index % 12 + 1

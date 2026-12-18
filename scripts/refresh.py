@@ -7,7 +7,6 @@ A first run fetches all the history the scoring needs. Run it once a month after
 """
 import argparse
 import sys
-from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # so `python scripts/...` finds the app
@@ -24,7 +23,7 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=DB_PATH, help="the database to build")
     args = parser.parse_args()
     try:
-        refresh(args.cache, args.db, Sources(), date.today(), everything=args.all,
+        refresh(args.cache, args.db, Sources(), everything=args.all,
                 report=lambda line: print(line, flush=True))
     except (FetchError, ValueError) as error:
         sys.exit(f"Refresh stopped, the database was not changed: {error}")

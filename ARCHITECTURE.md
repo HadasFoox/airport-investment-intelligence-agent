@@ -32,13 +32,13 @@ An airport can be short of runway capacity, short of terminal capacity, or both,
 |---|---|---|---|
 | **Airfield pressure** | Taxi-out time | Average minutes from leaving the gate to take-off | 35% |
 | | Air traffic system delays | Share of arrivals 15+ minutes late with a delay attributed to the air traffic system | 35% |
-| | Flights per runway per day | Flights in and out, divided by runways of 5,000 ft or more | 30% |
+| | Departures per runway per day | Flights leaving, divided by runways of 5,000 ft or more | 30% |
 | **Terminal pressure** | Passenger growth | Average yearly growth over three years | 60% |
 | | Load factor | Share of departing seats filled | 40% |
 
 ### From raw figures to a score
 
-1. Only US airports (50 states and DC) with at least 500,000 passengers a year are compared: 180 airports.
+1. Only US airports (50 states and DC) with at least 250,000 departing passengers a year are compared: 180 airports.
 2. Each ingredient is ranked among them: the lowest is 0, the highest 100.
 3. A score is the weighted sum of its ranks.
 
@@ -46,7 +46,7 @@ A score says **where an airport stands against other airports**. It is not a per
 
 ### Which airports are candidates
 
-An airport is a candidate when it is growing **and** both scores are above 50. Candidates are ordered by **extra passengers**: current passengers × the last three years' growth rate, repeated for five years.
+An airport is a candidate when it is growing **and** both scores are above 50. Candidates are ordered by **extra passengers**: departing passengers today × the last three years' growth rate, repeated for five years.
 
 - This favours size. A large airport growing slowly can outrank a small one growing fast, which matches the goal of added traffic after investment.
 - The latest year is flagged, not overridden, when passengers fell, growth flattened, or growth jumped sharply.
@@ -94,33 +94,32 @@ At SNA, DCA, LGA and JFK, rules restrict flights, so demand may not turn into tr
 
 ## Data and its limits
 
-| Source | Used for |
-|---|---|
-| BTS T-100 Segment (All Carriers) | Passengers, flights, seats, distance |
-| BTS On-Time Performance | Taxi-out time, delays |
-| OurAirports | Locations, states, runways |
-| OpenSky Network | Live aircraft counts |
+| Source | How it is fetched | Used for |
+|---|---|---|
+| BTS T-100 Segment Summary by Origin Airport | **Public API** (data.bts.gov) | Passengers, flights, seats, growth |
+| FAA runway records from USDOT | **Public API** (map services) | Runways |
+| OpenSky Network | **Public API**, during the chat | Live aircraft counts |
+| BTS T-100 Segment (All Carriers) | Download, by script | Route destinations and distances |
+| BTS On-Time Performance | Download, by script | Taxi-out time, delays |
+| OurAirports | Published file, by script | Names, locations, states |
 
-- Data currently runs through September 2026.
+- Data currently runs through August 2026.
 - Taxi-out and delay figures cover US domestic flights of reporting airlines only.
 - There is no data on gates or floor space, so **terminal pressure is the weaker score**.
-- Flights per runway ignores runway layout.
+- Passenger figures count people leaving an airport, not arriving.
+- Departures per runway ignores runway layout.
 
 ### How the data is gathered
 
 `scripts/refresh.py` fetches everything over HTTP and rebuilds the database; nothing is handled by hand.
+It first asks the BTS API for its newest month, so a run with nothing new costs one request.
 
-| Data | How it is fetched |
-|---|---|
-| T-100 traffic | The request the BTS download page itself makes, one file per year |
-| On-time performance | BTS monthly archive files at fixed web addresses |
-| Airports and runways | OurAirports published files |
-| Live aircraft | OpenSky Network REST API, during the chat |
-
-BTS has no official API that carries what the scoring needs: its public map service holds one year of domestic
-totals with no months, seats or destinations. Requesting the download page by script gets the full table, and a
-2025 file fetched this way matched a hand download row for row. The risk is that a redesign of the page breaks
-it; the refresh then stops with a clear message and keeps the current database.
+**APIs where they exist, downloads where they do not.** The figures behind growth, load factor and traffic come
+from BTS's public data API, and runways from FAA records served by USDOT. We found no public API for two things
+the assignment needs: route distances (share of long-haul flights) and taxi-out times and delays (the airfield
+score). The script fetches those as files, from the request BTS's download page makes and from its monthly
+archive. The risk is that a change to that page breaks the refresh; it then stops with a clear message and keeps
+the current database.
 
 ## Path to production
 

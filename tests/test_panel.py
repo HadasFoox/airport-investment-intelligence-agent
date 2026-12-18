@@ -65,6 +65,6 @@ def test_live_lines_show_each_airport_once_with_its_time():
 
 def test_the_sidebar_lists_the_weights_the_rules_and_the_data_month():
     text = about_markdown("2026-09")
-    for piece in ("September 2026", "35%", "30%", "60%", "40%", "500,000", "above 50"):
+    for piece in ("September 2026", "35%", "30%", "60%", "40%", "250,000 departing", "above 50"):
         assert piece in text
     assert "taxi_out_min" not in text

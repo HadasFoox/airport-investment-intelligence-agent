@@ -62,7 +62,7 @@ def about_markdown(data_through: str) -> str:
         "**Terminal pressure**", weights(config.TERMINAL_WEIGHTS),
         "**Who is a candidate**",
         f"Growing, and above {config.CANDIDATE_MIN_SCORE} on both scores. Only US airports with at least "
-        f"{config.MIN_PASSENGERS:,} passengers a year are compared.",
+        f"{config.MIN_PASSENGERS:,} departing passengers a year are compared.",
         "**Limits**",
         "- Scores compare airports with each other; they do not measure capacity.\n"
         "- No data on gates, floor space or construction costs.\n"

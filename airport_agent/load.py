@@ -6,7 +6,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from airport_agent.config import BTS_CODE_ALIASES, CODE_OVERRIDES, MIN_RUNWAY_FT
+from airport_agent.config import BTS_CODE_ALIASES, CODE_OVERRIDES, FAA_CODE_ALIASES, MIN_RUNWAY_FT
 from airport_agent.metrics import airport_metrics, latest_window
 
 T100_COLUMNS = ["YEAR", "MONTH", "ORIGIN", "DEST", "CLASS",
@@ -14,7 +14,8 @@ T100_COLUMNS = ["YEAR", "MONTH", "ORIGIN", "DEST", "CLASS",
 ONTIME_COLUMNS = ["Year", "Month", "Origin", "Dest", "TaxiOut", "ArrDel15", "NASDelay", "Cancelled"]
 AIRPORT_COLUMNS = ["ident", "type", "name", "iata_code", "iso_country", "iso_region",
                    "municipality", "latitude_deg", "longitude_deg", "scheduled_service"]
-RUNWAY_COLUMNS = ["airport_ident", "length_ft", "closed", "le_ident"]
+RUNWAY_COLUMNS = ["ARPT_ID", "RWY_ID", "RWY_LEN"]  # from the FAA service
+TRAFFIC_COLUMNS = ["year", "month", "code", "departures", "passengers", "seats"]  # from the BTS API
 
 Month = tuple[int, int]
 
@@ -64,11 +65,6 @@ def _read_t100(raw_dir: Path) -> pd.DataFrame:
     return pd.concat(parts).groupby(keys, as_index=False)[values].sum()
 
 
-def latest_t100_month(raw_dir: Path) -> Month:
-    months = _read_t100(raw_dir)[["YEAR", "MONTH"]]
-    return _month(int((months.YEAR * 12 + months.MONTH - 1).max()))
-
-
 def _require(found: set[int], wanted: range, source: str) -> None:
     missing = [_month(i) for i in wanted if i not in found]
     if missing:
@@ -76,19 +72,27 @@ def _require(found: set[int], wanted: range, source: str) -> None:
         raise ValueError(f"{source} data is missing months: {listed}")
 
 
-def _segments(raw_dir: Path) -> tuple[pd.DataFrame, range]:
-    """Traffic for the latest 12 months, the 12 before them and the same months three years earlier."""
-    frame = _read_t100(raw_dir)
-    index = frame.YEAR * 12 + frame.MONTH - 1
+def _traffic(raw_dir: Path) -> tuple[pd.DataFrame, range]:
+    """Departures, passengers and seats per airport for the latest 12 months, the 12 before them
+    and the same months three years earlier."""
+    frame = pd.concat(_read(raw_dir / "traffic.csv", TRAFFIC_COLUMNS)).replace({"code": BTS_CODE_ALIASES})
+    frame = frame.groupby(["year", "month", "code"], as_index=False)[["departures", "passengers", "seats"]].sum()
+    index = frame.year * 12 + frame.month - 1
     latest = range(int(index.max()) - 11, int(index.max()) + 1)
     year_ago = range(latest.start - 12, latest.stop - 12)
     earlier = range(latest.start - 36, latest.stop - 36)
-    windows = (earlier, year_ago, latest)
-    for window in windows:
-        _require(set(index), window, "T-100")
-    frame = frame[index.isin(latest) | index.isin(year_ago) | index.isin(earlier)]
-    frame = frame.rename(columns={"DEPARTURES_PERFORMED": "departures"}).rename(columns=str.lower)
-    return frame, latest
+    for window in (earlier, year_ago, latest):
+        _require(set(index), window, "Traffic")
+    return frame[index.isin(latest) | index.isin(year_ago) | index.isin(earlier)], latest
+
+
+def _segments(raw_dir: Path, window: range) -> pd.DataFrame:
+    """Route detail (destination and distance), which only the download file has, for the latest 12 months."""
+    frame = _read_t100(raw_dir)
+    index = frame.YEAR * 12 + frame.MONTH - 1
+    _require(set(index), window, "T-100")
+    frame = frame[index.isin(window)]
+    return frame.rename(columns={"DEPARTURES_PERFORMED": "departures"}).rename(columns=str.lower)
 
 
 def _ontime(raw_dir: Path, window: range) -> pd.DataFrame:
@@ -116,11 +120,9 @@ def _ontime(raw_dir: Path, window: range) -> pd.DataFrame:
 
 
 def _airports(raw_dir: Path) -> pd.DataFrame:
-    runways = pd.concat(_read(raw_dir / "runways.csv", RUNWAY_COLUMNS, dtype={"le_ident": str}))
-    usable = runways[(runways.closed == 0)
-                     & ~runways.le_ident.fillna("").str.startswith("H")
-                     & (runways.length_ft >= MIN_RUNWAY_FT)]
-    open_runways = usable.groupby("airport_ident").size()
+    runways = pd.concat(_read(raw_dir / "faa_runways.csv", RUNWAY_COLUMNS, dtype={"RWY_ID": str, "ARPT_ID": str}))
+    usable = runways[~runways.RWY_ID.fillna("").str.startswith("H") & (runways.RWY_LEN >= MIN_RUNWAY_FT)]
+    open_runways = usable.ARPT_ID.replace(FAA_CODE_ALIASES).value_counts()
 
     airports = pd.concat(_read(raw_dir / "airports.csv", AIRPORT_COLUMNS))
     airports["iata_code"] = airports.ident.map(CODE_OVERRIDES).fillna(airports.iata_code)
@@ -136,7 +138,7 @@ def _airports(raw_dir: Path) -> pd.DataFrame:
         "country": airports.iso_country,
         "latitude": airports.latitude_deg,
         "longitude": airports.longitude_deg,
-        "open_runways": airports.ident.map(open_runways).fillna(0).astype(int),
+        "open_runways": airports.iata_code.map(open_runways).fillna(0).astype(int),
     })
 
 
@@ -146,8 +148,8 @@ def build_database(raw_dir: Path, db_path: Path) -> list[tuple[str, int]]:
     Returns the codes in the traffic data that match no airport, with their
     passengers in the latest 12 months, largest first.
     """
-    segments, latest = _segments(raw_dir)
-    tables = {"airports": _airports(raw_dir), "segments": segments,
+    traffic, latest = _traffic(raw_dir)
+    tables = {"airports": _airports(raw_dir), "traffic": traffic, "segments": _segments(raw_dir, latest),
               "ontime": _ontime(raw_dir, latest)}
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,12 +167,12 @@ def build_database(raw_dir: Path, db_path: Path) -> list[tuple[str, int]]:
         year, month = latest_window(con)
         con.execute("create table build_info(key varchar, value varchar)")
         con.executemany("insert into build_info values (?, ?)", [
-            ("data_through", f"{year}-{month:02d}"), ("min_runway_ft", str(MIN_RUNWAY_FT))])
+            ("data_through", f"{year}-{month:02d}"), ("min_runway_ft", str(MIN_RUNWAY_FT)),
+            ("traffic_source", "bts_api")])
     partial.replace(db_path)
 
     known = set(tables["airports"].code)
-    recent = segments[(segments.year * 12 + segments.month - 1).isin(latest)]
-    traffic = pd.concat([recent.groupby("origin").passengers.sum(),
-                         recent.groupby("dest").passengers.sum()]).groupby(level=0).sum()
-    unmatched = traffic[~traffic.index.isin(known)].sort_values(ascending=False)
+    recent = traffic[(traffic.year * 12 + traffic.month - 1).isin(latest)]
+    totals = recent.groupby("code").passengers.sum()
+    unmatched = totals[(~totals.index.isin(known)) & (totals > 0)].sort_values(ascending=False)
     return [(code, int(passengers)) for code, passengers in unmatched.items()]

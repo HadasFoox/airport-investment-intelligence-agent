@@ -18,38 +18,35 @@ def build_info(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
 
 def stored_metrics(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     """The per-airport figures saved at build time, so questions do not recalculate them."""
-    if build_info(con).get("min_runway_ft") != str(MIN_RUNWAY_FT):
+    info = build_info(con)
+    if info.get("min_runway_ft") != str(MIN_RUNWAY_FT) or info.get("traffic_source") != "bts_api":
         raise StaleDatabase(
-            "The database was built with a different runway rule; rebuild it with "
-            "`python scripts/refresh.py`.")
+            "The database was built with older rules; rebuild it with `python scripts/refresh.py`.")
     return con.execute("select * from airport_metrics").df().set_index("code")
 
 
 def latest_window(con: duckdb.DuckDBPyConnection) -> tuple[int, int]:
     """(year, month) of the newest month in the traffic data."""
     year, month = con.execute(
-        "select year, month from segments order by year desc, month desc limit 1").fetchone()
+        "select year, month from traffic order by year desc, month desc limit 1").fetchone()
     return year, month
 
 
 _METRICS_SQL = """
-with m as (select max(year * 12 + month - 1) as latest from segments),
-seg as (select *, year * 12 + month - 1 as i from segments),
-touching as (
-    select origin as code, passengers, departures, i from seg
-    union all select dest, passengers, departures, i from seg),
+with m as (select max(year * 12 + month - 1) as latest from traffic),
+t as (select *, year * 12 + month - 1 as i from traffic),
 now as (
     select code, sum(passengers) as passengers, sum(departures) as flights
-    from touching, m where i > latest - 12 group by code),
+    from t, m where i > latest - 12 group by code),
 year_ago as (
     select code, sum(passengers) as passengers
-    from touching, m where i between latest - 23 and latest - 12 group by code),
+    from t, m where i between latest - 23 and latest - 12 group by code),
 before as (
     select code, sum(passengers) as passengers, sum(departures) as flights
-    from touching, m where i between latest - 47 and latest - 36 group by code),
+    from t, m where i between latest - 47 and latest - 36 group by code),
 load as (
-    select origin as code, sum(passengers) / sum(seats) as load_factor
-    from seg, m where i > latest - 12 and seats > 0 group by origin),
+    select code, sum(passengers) / sum(seats) as load_factor
+    from t, m where i > latest - 12 and seats > 0 group by code),
 punctuality as (
     select airport as code,
            sum(taxi_out_total) / nullif(sum(taxi_out_flights), 0) as taxi_out_min,

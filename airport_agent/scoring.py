@@ -9,7 +9,7 @@ INGREDIENTS = [*AIRFIELD_WEIGHTS, *TERMINAL_WEIGHTS]
 LABELS = {
     "taxi_out_min": "taxi-out time",
     "nas_delay_share": "air traffic delay",
-    "flights_per_runway_day": "flights per runway",
+    "flights_per_runway_day": "departures per runway",
     "growth": "passenger growth",
     "load_factor": "how full flights are",
 }
@@ -40,7 +40,7 @@ def _reason(row: pd.Series) -> str | None:
     if row.country != "US":
         return "Not one of the 50 states or DC, so it is not compared"
     if row.passengers < MIN_PASSENGERS:
-        return f"Under {MIN_PASSENGERS:,} passengers a year, so it is not scored"
+        return f"Under {MIN_PASSENGERS:,} departing passengers a year, so it is not scored"
     missing = [LABELS[name] for name in INGREDIENTS if pd.isna(row[name])]
     return f"No data for {', '.join(missing)}" if missing else None
 

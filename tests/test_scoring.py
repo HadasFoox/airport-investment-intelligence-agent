@@ -51,11 +51,11 @@ def test_five_year_payoff_projects_the_yearly_growth():
 
 def test_small_airports_get_no_score_and_do_not_shift_anyone_elses_rank():
     rows = {"A": {"taxi_out_min": 10}, "B": {"taxi_out_min": 30},
-            "S": {"passengers": 499_999, "taxi_out_min": 99}}
+            "S": {"passengers": 249_999, "taxi_out_min": 99}}
     scored = score_airports(frame(rows))
     assert (scored.loc["A", "rank_taxi_out_min"], scored.loc["B", "rank_taxi_out_min"]) == (0, 100)
     assert math.isnan(scored.loc["S", "airfield_score"]) and math.isnan(scored.loc["S", "terminal_score"])
-    assert "500,000" in scored.loc["S", "no_score_reason"]
+    assert "250,000" in scored.loc["S", "no_score_reason"]
     assert not scored.loc["S", "is_candidate"]
 
 

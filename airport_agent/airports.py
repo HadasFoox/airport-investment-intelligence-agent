@@ -25,8 +25,8 @@ def resolve_code(con: duckdb.DuckDBPyConnection, text: str) -> str | None:
     row = con.execute("""
         select a.code
         from airports a
-        left join (select origin as code, sum(passengers) as passengers
-                   from segments group by origin) t on t.code = a.code
+        left join (select code, sum(passengers) as passengers
+                   from traffic group by code) t on t.code = a.code
         where lower(a.city) = ? or lower(a.name) like ?
         order by (lower(a.city) = ?) desc, coalesce(t.passengers, 0) desc, a.code
         limit 1""", [lowered, pattern, lowered]).fetchone()

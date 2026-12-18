@@ -14,6 +14,8 @@ def new_db() -> duckdb.DuckDBPyConnection:
         class varchar, distance double, departures double, seats double, passengers double)""")
     con.execute("""create table ontime(year integer, month integer, airport varchar,
         taxi_out_total double, taxi_out_flights double, arrivals double, nas_late_arrivals double)""")
+    con.execute("""create table traffic(year integer, month integer, code varchar,
+        departures double, passengers double, seats double)""")
     return con
 
 
@@ -26,6 +28,7 @@ def traffic(con, origin, dest, months=LATEST, cls="F", dep=10, seats=1000, pax=8
     for year, month in months:
         con.execute("insert into segments values (?,?,?,?,?,?,?,?,?)",
                     [year, month, origin, dest, cls, dist, dep, seats, pax])
+        con.execute("insert into traffic values (?,?,?,?,?,?)", [year, month, origin, dep, pax, seats])
 
 
 def ontime(con, code, months=LATEST, taxi_total=100, taxi_flights=10, arrivals=10, nas_late=2):

@@ -1,8 +1,10 @@
-"""Fetching the raw public data over HTTP: BTS traffic and on-time files, and OurAirports.
+"""Fetching the raw public data over HTTP.
 
-BTS has no documented API that carries the monthly traffic fields we need, so the traffic
-file is requested the way its own download page requests it.
+Monthly traffic per airport comes from the BTS public API, and runways from the USDOT/FAA
+API. BTS publishes no API for route distances or on-time performance, so those two are
+downloaded as files. Airport names and locations are OurAirports' published file.
 """
+import csv
 import html
 import re
 import time
@@ -11,6 +13,10 @@ from pathlib import Path
 
 import requests
 
+TRAFFIC = "https://data.bts.gov/resource/r495-tyji.json"  # T-100 Segment Summary by Origin Airport
+TRAFFIC_PAGE = 50_000
+RUNWAYS = ("https://services.arcgis.com/xOi1kZaI0eWDREZv/arcgis/rest/services/"
+           "Runways_View/FeatureServer/0/query")
 OURAIRPORTS = "https://davidmegginson.github.io/ourairports-data/"
 ONTIME = ("https://transtats.bts.gov/PREZIP/"
           "On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{year}_{month}.zip")
@@ -95,12 +101,96 @@ def fetch_t100_year(session, year: int, target: Path) -> None:
     raise problem
 
 
+def _ask_api(session, url: str, params: dict):
+    """The JSON an API returns, trying again when the connection or the server fails."""
+    problem = "no attempt made"
+    for attempt in range(ATTEMPTS):
+        try:
+            reply = session.get(url, params=params, timeout=(30, 120))
+            reply.raise_for_status()
+            return reply.json()
+        except (requests.RequestException, ValueError) as error:
+            problem = type(error).__name__
+        time.sleep(2 ** attempt)
+    raise FetchError(f"Could not get data from {url}: {problem}")
+
+
+def _write_csv(target: Path, header: list[str], rows: list[list]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".part")
+    with open(partial, "w", newline="") as out:
+        writer = csv.writer(out)
+        writer.writerow(header)
+        writer.writerows(rows)
+    partial.replace(target)
+
+
+def latest_traffic_month(session) -> tuple[int, int]:
+    """(year, month) of the newest month the BTS API holds."""
+    found = _ask_api(session, TRAFFIC, {"$select": "max(reporting_month) as latest"})
+    try:
+        return int(found[0]["latest"][:4]), int(found[0]["latest"][5:7])
+    except (IndexError, KeyError, TypeError, ValueError):
+        raise FetchError("The BTS traffic API may have changed: it did not say which month is newest.")
+
+
+def fetch_traffic(session, first: tuple[int, int], target: Path) -> None:
+    """Departures, passengers and seats per departure airport and month, from `first` onwards."""
+    rows, offset = [], 0
+    while True:
+        page = _ask_api(session, TRAFFIC, {
+            "$select": "origin_airport_code,year,reporting_month,total_departures,total_passengers,total_seats",
+            "$where": f"reporting_month >= '{first[0]}-{first[1]:02d}-01'",
+            "$order": ":id", "$limit": TRAFFIC_PAGE, "$offset": offset})
+        try:
+            rows += [[int(r["year"]), int(r["reporting_month"][5:7]), r["origin_airport_code"],
+                      r.get("total_departures", 0), r.get("total_passengers", 0), r.get("total_seats", 0)]
+                     for r in page]
+        except (KeyError, TypeError, ValueError):
+            raise FetchError("The BTS traffic API may have changed: a field is missing from its records.")
+        if len(page) < TRAFFIC_PAGE:
+            break
+        offset += len(page)
+    if not rows:
+        raise FetchError("The BTS traffic API returned no records.")
+    _write_csv(target, ["year", "month", "code", "departures", "passengers", "seats"], rows)
+
+
+def fetch_runways(session, target: Path) -> None:
+    """Every runway with its length, from the FAA records served by USDOT."""
+    rows, offset = [], 0
+    while True:
+        page = _ask_api(session, RUNWAYS, {
+            "where": "1=1", "outFields": "ARPT_ID,RWY_ID,RWY_LEN", "returnGeometry": "false",
+            "orderByFields": "OBJECTID", "resultOffset": offset, "resultRecordCount": 2000, "f": "json"})
+        try:
+            found = [record["attributes"] for record in page["features"]]
+            rows += [[r["ARPT_ID"], r["RWY_ID"], r["RWY_LEN"]] for r in found]
+        except (KeyError, TypeError):
+            raise FetchError("The FAA runway service may have changed: it returned no runway records.")
+        if not page.get("exceededTransferLimit") or not found:
+            break
+        offset += len(found)
+    if not rows:
+        raise FetchError("The FAA runway service returned no records.")
+    _write_csv(target, ["ARPT_ID", "RWY_ID", "RWY_LEN"], rows)
+
+
 class Sources:
-    """The real sources. Tests use a stand-in with the same three methods."""
+    """The real sources. Tests use a stand-in with the same methods."""
 
     def __init__(self):
         self.session = requests.Session()
         self.session.headers["User-Agent"] = "Mozilla/5.0 (data refresh script)"
+
+    def latest_traffic_month(self) -> tuple[int, int]:
+        return latest_traffic_month(self.session)
+
+    def traffic(self, first: tuple[int, int], target: Path) -> None:
+        fetch_traffic(self.session, first, target)
+
+    def runways(self, target: Path) -> None:
+        fetch_runways(self.session, target)
 
     def airport_file(self, name: str, target: Path) -> None:
         download(self.session, OURAIRPORTS + name, target)

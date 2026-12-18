@@ -47,24 +47,26 @@ python scripts/check_answers.py    # asks the real model; lists any number the d
 
 ## Updating the data
 
-The included database runs through September 2026. One command fetches the data and rebuilds it:
+The included database runs through August 2026. One command fetches the data and rebuilds it:
 
 ```bash
 python scripts/refresh.py
 ```
 
-- **A first run with no files** fetches all the history the scoring needs: the latest 12 months, the 12 before,
-  and the same 12 three years earlier. BTS is slow, so allow plenty of time.
-- **Later runs** check for a newer month and fetch only what is missing. If nothing is new, nothing changes.
-- **If a download fails,** the run stops and the current database is left as it was. Run it again.
-- `--all` fetches every file again, to pick up corrections BTS made to earlier months.
+- **Traffic per airport** comes from the BTS public API and **runways** from the FAA records USDOT serves.
+  Route distances and on-time performance have no public API, so the script downloads those BTS files.
+- **A first run with no files** takes a while, mostly the on-time files (about 30 MB a month, 12 months; BTS
+  can take 5 minutes for each). On a laptop, stop it from sleeping: `caffeinate -i python scripts/refresh.py` on a Mac.
+- **Later runs** first ask for the newest month. If there is nothing new, nothing else happens.
+- **If a fetch fails,** the run stops and the current database is left as it was. Run it again.
+- `--all` downloads the route and on-time files again, to pick up corrections BTS made to earlier months.
 
 Nothing is downloaded or placed by hand. Files are kept in `data/cache/`.
 
-To repeat it monthly, schedule the command, for example with cron on the 1st of each month:
+BTS publishes monthly, on no fixed day, so a weekly run is enough. With cron, every Monday:
 
 ```bash
-0 6 1 * * cd /path/to/project && .venv/bin/python scripts/refresh.py
+0 6 * * 1 cd /path/to/project && .venv/bin/python scripts/refresh.py
 ```
 
 ## Scoring settings

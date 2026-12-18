@@ -17,7 +17,7 @@ def asked(tmp_path, monkeypatch):
     with duckdb.connect(str(database)) as con:
         con.execute("create table airport_metrics(code varchar)")
         con.execute("create table build_info(key varchar, value varchar)")
-        con.execute("insert into build_info values ('data_through', '2026-09'), ('min_runway_ft', '5000')")
+        con.execute("insert into build_info values ('data_through', '2026-09'), ('min_runway_ft', '5000'), ('traffic_source', 'bts_api')")
     monkeypatch.setattr(config, "DB_PATH", database)
     monkeypatch.setattr(agent, "make_client", lambda: object())
     log = []

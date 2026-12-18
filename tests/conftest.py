@@ -46,7 +46,7 @@ def con():
     db.register("metrics", metrics)
     db.execute("create table airport_metrics as select * from metrics")
     db.execute("create table build_info(key varchar, value varchar)")
-    db.execute("insert into build_info values ('data_through', '2026-09'), ('min_runway_ft', '5000')")
+    db.execute("insert into build_info values ('data_through', '2026-09'), ('min_runway_ft', '5000'), ('traffic_source', 'bts_api')")
     traffic(db, "ANC", "SEA", cls="F", dep=900, dist=1400)
     traffic(db, "ANC", "ORD", cls="F", dep=100, dist=2800)
     traffic(db, "ANC", "ORD", cls="P", dep=1500, dist=2800)

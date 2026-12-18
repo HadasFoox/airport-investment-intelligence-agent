@@ -22,8 +22,15 @@ def airport_rows():
     ]
 
 
-def runway(ident, length, closed=0, le_ident="09"):
-    return {"airport_ident": ident, "length_ft": length, "closed": closed, "le_ident": le_ident}
+def runway(code, length, rwy_id="09/27"):
+    """A runway as the FAA service lists it."""
+    return {"ARPT_ID": code, "RWY_ID": rwy_id, "RWY_LEN": length}
+
+
+def traffic_rows(months, code="AAA", passengers=800):
+    """Monthly totals by departure airport, as the BTS API gives them."""
+    return [{"year": y, "month": m, "code": code, "departures": 10, "passengers": passengers, "seats": 1000}
+            for y, m in months]
 
 
 def t100_rows(months):
@@ -39,11 +46,13 @@ def flight(month_year, late=0, nas=None, taxi=10, cancelled=0):
             "NASDelay": nas, "Cancelled": cancelled}
 
 
-def write_raw(raw, *, runways=None, t100=None, ontime=None):
+def write_raw(raw, *, runways=None, t100=None, ontime=None, traffic=None):
     (raw / "t100").mkdir(parents=True)
     (raw / "ontime").mkdir()
     pd.DataFrame(airport_rows()).to_csv(raw / "airports.csv", index=False)
-    pd.DataFrame(runways or [runway("KAAA", 9000)]).to_csv(raw / "runways.csv", index=False)
+    pd.DataFrame(runways or [runway("AAA", 9000)]).to_csv(raw / "faa_runways.csv", index=False)
+    pd.DataFrame(traffic if traffic is not None else traffic_rows(EARLIER + YEAR_AGO + LATEST)).to_csv(
+        raw / "traffic.csv", index=False)
     t100 = t100 if t100 is not None else t100_rows(EARLIER + YEAR_AGO + LATEST)
     pd.DataFrame(t100).to_csv(raw / "t100" / "t100.csv", index=False)
     flights = pd.DataFrame(ontime or [flight(m) for m in LATEST])
@@ -60,11 +69,16 @@ def build(tmp_path, **kwargs):
 
 
 def test_open_runways(tmp_path):
-    runways = [runway("KAAA", 9000), runway("KAAA", 5000), runway("KAAA", 9000, closed=1),
-               runway("KAAA", 9000, le_ident="H1"), runway("KAAA", 2886)]
+    runways = [runway("AAA", 9000), runway("AAA", 5000), runway("AAA", 9000, "H1"), runway("AAA", 2886)]
     con = build(tmp_path, runways=runways)
     assert con.execute("select open_runways from airports where code='AAA'").fetchone() == (2,)
     assert con.execute("select state from airports where code='AAA'").fetchone() == ("MA",)
+
+
+def test_runways_filed_under_another_faa_code_are_still_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr("airport_agent.load.FAA_CODE_ALIASES", {"IWA": "AAA"})
+    con = build(tmp_path, runways=[runway("IWA", 9000)])
+    assert con.execute("select open_runways from airports where code='AAA'").fetchone() == (1,)
 
 
 def test_ontime_totals(tmp_path):
@@ -82,21 +96,29 @@ def test_ontime_totals(tmp_path):
 
 
 def test_traffic_is_summed_and_limited_to_the_three_windows(tmp_path):
-    outside = t100_rows([(2024, 1)])
-    second_carrier = t100_rows([LATEST[0]])
-    con = build(tmp_path, t100=t100_rows(EARLIER + YEAR_AGO + LATEST) + outside + second_carrier)
-    assert con.execute("select count(*) from segments").fetchone() == (36,)
+    rows = traffic_rows(EARLIER + YEAR_AGO + LATEST) + traffic_rows([(2024, 1)]) + traffic_rows([LATEST[0]])
+    con = build(tmp_path, traffic=rows)
+    assert con.execute("select count(*) from traffic").fetchone() == (36,)
     assert con.execute(
-        "select departures, passengers from segments where year=2025 and month=9"
-    ).fetchone() == (20, 1600)
+        "select departures, passengers from traffic where year=2025 and month=9").fetchone() == (20, 1600)
+
+
+def test_route_detail_is_kept_for_the_latest_twelve_months_only(tmp_path):
+    con = build(tmp_path, t100=t100_rows(EARLIER + YEAR_AGO + LATEST))
+    assert con.execute("select count(*) from segments").fetchone() == (12,)
 
 
 @pytest.mark.parametrize("missing", [EARLIER[3], YEAR_AGO[3], LATEST[3]])
-def test_missing_month_is_an_error(tmp_path, missing):
+def test_missing_traffic_month_is_an_error(tmp_path, missing):
     months = [m for m in EARLIER + YEAR_AGO + LATEST if m != missing]
     with pytest.raises(ValueError, match=f"{missing[0]}-{missing[1]:02d}"):
-        build(tmp_path, t100=t100_rows(months))
+        build(tmp_path, traffic=traffic_rows(months))
     assert not (tmp_path / "db.duckdb").exists()
+
+
+def test_missing_route_month_is_an_error(tmp_path):
+    with pytest.raises(ValueError, match="T-100 data is missing months: 2025-09"):
+        build(tmp_path, t100=t100_rows(LATEST[1:]))
 
 
 def test_missing_ontime_month_is_an_error(tmp_path):
@@ -105,15 +127,15 @@ def test_missing_ontime_month_is_an_error(tmp_path):
 
 
 def test_missing_column_is_an_error(tmp_path):
-    rows = [{k: v for k, v in row.items() if k != "SEATS"} for row in t100_rows(EARLIER + YEAR_AGO + LATEST)]
+    rows = [{k: v for k, v in row.items() if k != "SEATS"} for row in t100_rows(LATEST)]
     with pytest.raises(ValueError, match="SEATS"):
         build(tmp_path, t100=rows)
 
 
 def test_codes_without_a_match_are_reported_largest_first(tmp_path):
-    unknown = [{**row, "ORIGIN": "ZZZ", "PASSENGERS": 5000} for row in t100_rows(LATEST)]
-    unknown += [{**row, "DEST": "YYY", "PASSENGERS": 100} for row in t100_rows(LATEST)]
-    write_raw(tmp_path / "raw", t100=t100_rows(EARLIER + YEAR_AGO + LATEST) + unknown)
+    rows = (traffic_rows(EARLIER + YEAR_AGO + LATEST) + traffic_rows(LATEST, "ZZZ", 5000)
+            + traffic_rows(LATEST, "YYY", 100))
+    write_raw(tmp_path / "raw", traffic=rows)
 
     unmatched = build_database(tmp_path / "raw", tmp_path / "db.duckdb")
 
@@ -122,7 +144,7 @@ def test_codes_without_a_match_are_reported_largest_first(tmp_path):
 
 def test_code_override_lets_traffic_match_a_renamed_airport(tmp_path, monkeypatch):
     monkeypatch.setattr("airport_agent.load.CODE_OVERRIDES", {"KAAA": "OLD"})
-    write_raw(tmp_path / "raw", t100=[{**row, "ORIGIN": "OLD"} for row in t100_rows(EARLIER + YEAR_AGO + LATEST)])
+    write_raw(tmp_path / "raw", traffic=traffic_rows(EARLIER + YEAR_AGO + LATEST, "OLD"))
 
     unmatched = build_database(tmp_path / "raw", tmp_path / "db.duckdb")
 
@@ -135,13 +157,13 @@ def test_code_override_lets_traffic_match_a_renamed_airport(tmp_path, monkeypatc
 def test_an_airport_that_changed_code_mid_window_is_one_airport(tmp_path, monkeypatch):
     monkeypatch.setattr("airport_agent.load.CODE_OVERRIDES", {"KAAA": "OLD"})
     monkeypatch.setattr("airport_agent.load.BTS_CODE_ALIASES", {"NEW": "OLD"})
-    t100 = [{**row, "ORIGIN": "NEW" if row["MONTH"] > 6 else "OLD"} for row in t100_rows(EARLIER + YEAR_AGO + LATEST)]
+    rows = [{**r, "code": "NEW" if r["month"] > 6 else "OLD"} for r in traffic_rows(EARLIER + YEAR_AGO + LATEST)]
     flights = [{**flight(m), "Origin": "NEW"} for m in LATEST]
 
-    con = build(tmp_path, t100=t100, ontime=flights)
+    con = build(tmp_path, traffic=rows, ontime=flights)
 
-    assert con.execute("select count(*) from segments where origin='NEW'").fetchone() == (0,)
-    assert con.execute("select count(distinct month) from segments where origin='OLD' and year=2026").fetchone()[0] == 8
+    assert con.execute("select count(*) from traffic where code='NEW'").fetchone() == (0,)
+    assert con.execute("select count(distinct month) from traffic where code='OLD' and year=2026").fetchone()[0] == 8
     assert con.execute("select count(*) from ontime where airport='NEW'").fetchone() == (0,)
     assert con.execute("select count(*) from ontime where airport='OLD'").fetchone()[0] == 12
 
@@ -155,6 +177,7 @@ def test_the_build_records_what_it_was_built_from(tmp_path):
     info = build_info(build(tmp_path))
     assert info["data_through"] == "2026-08"
     assert info["min_runway_ft"] == "5000"
+    assert info["traffic_source"] == "bts_api"
 
 
 def test_a_database_built_with_other_rules_is_refused(tmp_path, monkeypatch):

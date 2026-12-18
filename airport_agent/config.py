@@ -5,7 +5,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = ROOT / "data" / "cache"  # files fetched by scripts/refresh.py
 DB_PATH = ROOT / "data" / "airports.duckdb"
 
-MIN_PASSENGERS = 500_000  # smaller airports get figures but no score
+MIN_PASSENGERS = 250_000  # passengers departing in a year  # smaller airports get figures but no score
 PROJECTION_YEARS = 5  # how far ahead the extra passengers and flights are projected
 CANDIDATE_MIN_SCORE = 50  # a candidate needs both scores above this
 LONG_HAUL_MILES = 2500
@@ -31,3 +31,6 @@ CODE_OVERRIDES = {"KPBI": "PBI"}
 # BTS switched Palm Beach from PBI to DJT partway through the latest window.
 # Traffic under either code is the same airport; PBI is the code analysts know.
 BTS_CODE_ALIASES = {"DJT": "PBI"}
+
+# FAA runway records filed under a code that differs from the one BTS reports.
+FAA_CODE_ALIASES = {"IWA": "AZA", "GPI": "FCA", "DJT": "PBI"}

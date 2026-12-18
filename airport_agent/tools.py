@@ -38,7 +38,7 @@ SCORE_CAVEATS = [
 LIVE_CAVEAT = ("Right-now aircraft counts come from volunteer-run receivers and can undercount; "
                "they never change a score or ranking.")
 GROWTH = "Passenger growth per year (3-year average)"
-EXTRA = f"Extra passengers a year after {config.PROJECTION_YEARS} years (projection)"
+EXTRA = f"Extra departing passengers a year after {config.PROJECTION_YEARS} years (projection)"
 AIRFIELD, TERMINAL = "Airfield pressure score (0-100)", "Terminal pressure score (0-100)"
 
 
@@ -48,13 +48,13 @@ def _pct(x: float) -> str:
 
 # (column, plain-language label, formatter)
 FIELDS = [
-    ("passengers", "Passengers a year", lambda x: f"{x:,.0f}"),
+    ("passengers", "Departing passengers a year", lambda x: f"{x:,.0f}"),
     ("growth", GROWTH, _pct),
     ("latest_year_growth", "Passenger growth in the latest year", _pct),
     ("load_factor", "Share of seats filled", _pct),
     ("taxi_out_min", "Average taxi-out time (minutes)", lambda x: f"{x:.1f}"),
     ("nas_delay_share", "Arrivals delayed by the air traffic system", _pct),
-    ("flights_per_runway_day", "Flights per runway per day", lambda x: f"{x:,.0f}"),
+    ("flights_per_runway_day", "Departures per runway per day", lambda x: f"{x:,.0f}"),
     ("open_runways", "Runways counted", lambda x: f"{x:.0f}"),
     ("airfield_score", AIRFIELD, lambda x: f"{x:.0f}"),
     ("terminal_score", TERMINAL, lambda x: f"{x:.0f}"),
