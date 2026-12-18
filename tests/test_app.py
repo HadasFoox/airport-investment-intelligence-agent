@@ -139,3 +139,11 @@ def test_a_refreshed_database_reaches_the_running_app(asked):
     at.run()
     assert not at.exception
     assert "Data through October 2026" in "\n".join(m.value for m in at.sidebar.markdown)
+
+
+def test_the_live_box_and_caveats_appear_once_in_a_conversation(asked):
+    at = app()
+    at.chat_input[0].set_value("first").run()
+    at.chat_input[0].set_value("second").run()
+    assert text_of(at).count("Right now (not part of the score)") == 1
+    assert text_of(at).count("A caveat.") == 1

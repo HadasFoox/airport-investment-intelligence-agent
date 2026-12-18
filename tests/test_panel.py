@@ -68,3 +68,25 @@ def test_the_sidebar_lists_the_weights_the_rules_and_the_data_month():
     for piece in ("September 2026", "35%", "30%", "60%", "40%", "250,000 departing", "above 50"):
         assert piece in text
     assert "taxi_out_min" not in text
+
+
+def test_a_follow_up_does_not_repeat_the_data_and_caveats_already_shown():
+    later = {**RECORD, "title": "Airport profile: LAX", "caveats": ["Scores compare airports.", "A new one."]}
+    text = panel_markdown([later], earlier=[RECORD])
+    assert "Airport profile: LAX" in text and "71,678,060" in text          # this answer's figures stay
+    assert "A new one." in text
+    for line in ("Runways: OurAirports", "Data through September 2026", "Scores compare airports."):
+        assert line not in text
+    assert "shown above" in text
+
+
+def test_a_follow_up_with_nothing_new_to_cite_has_no_empty_sections():
+    text = panel_markdown([RECORD], earlier=[RECORD])
+    assert "#### Data\n" not in text and "#### Keep in mind" not in text and "shown above" in text
+
+
+def test_a_live_count_already_shown_is_not_shown_again():
+    old = {"right_now": {"BOS": {"available": True, "as_of": "10:00 UTC", "aircraft": 8, "on_ground": 6, "airborne": 2}}}
+    new = {"right_now": {**old["right_now"], "SFO": {"available": False}}}
+    assert live_lines([new], earlier=[old]) == ["SFO: live data unavailable"]
+    assert live_lines([old], earlier=[old]) == []

@@ -42,16 +42,17 @@ def plain(text: str) -> str:
     return text.replace("$", "\\$")  # otherwise the screen reads dollar amounts as maths
 
 
-def show(turn: dict) -> None:
+def show(turn: dict, earlier: list[dict]) -> None:
+    """One question and its answer. `earlier` is the evidence already on screen above it."""
     with st.chat_message("user"):
         st.markdown(plain(turn["question"]))
     with st.chat_message("assistant"):
         st.markdown(plain(turn["reply"]))
-        lines = live_lines(turn["evidence"])
+        lines = live_lines(turn["evidence"], earlier)
         if lines:
             with st.container(border=True):
                 st.markdown("**Right now (not part of the score)**\n\n" + "\n".join(f"- {line}" for line in lines))
-        panel = panel_markdown(turn["evidence"])
+        panel = panel_markdown(turn["evidence"], earlier)
         if panel:
             with st.expander("How we got this"):
                 st.markdown(plain(panel))
@@ -89,8 +90,10 @@ with conversation:
     if not st.session_state.turns:
         st.markdown("Ask where expanding a US airport would pay off. For example:\n\n"
                     + "\n".join(f"- {example}" for example in EXAMPLES))
+    above = []
     for turn in st.session_state.turns:
-        show(turn)
+        show(turn, above)
+        above += turn["evidence"]
 
 question = st.chat_input("Ask about US airports")
 recording = st.audio_input("Or ask by voice")
@@ -113,4 +116,4 @@ if question:
                 reply, evidence = agent.APOLOGY, []
         turn = {"question": question, "reply": reply, "evidence": evidence}
         st.session_state.turns.append(turn)
-        show(turn)
+        show(turn, above)

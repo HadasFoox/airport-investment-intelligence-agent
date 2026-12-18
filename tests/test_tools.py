@@ -26,7 +26,8 @@ def codes_of(figures):
 
 def test_five_plain_typed_tools_with_documented_arguments(tools):
     functions, _ = tools
-    assert set(functions) == {"top_candidates", "compare_airports", "airport_profile", "route_mix_for", "current_activity"}
+    assert set(functions) == {"top_candidates", "rank_airports", "compare_airports", "airport_profile", "route_mix_for",
+                              "current_activity"}
     for fn in functions.values():
         assert "Args:" in fn.__doc__
         assert all(p.annotation is not inspect.Parameter.empty for p in inspect.signature(fn).parameters.values())
@@ -216,3 +217,58 @@ def test_the_sources_shown_are_the_ones_the_data_comes_from(tools):
     call(functions["airport_profile"], "BOS")
     listed = " ".join(evidence[-1]["sources"])
     assert "FAA" in listed and "OurAirports" not in listed.split("Runways")[1]
+
+
+def test_airports_can_be_ranked_by_one_figure(tools):
+    functions, evidence = tools
+    record = call(functions["rank_airports"], "departing_passengers", "us", "highest", 3)
+    assert [r["airport"] for r in record["figures"]] == ["LAX", "SFO", "BOS", "Typical airport"]
+    assert record["figures"][0]["Departing passengers a year"] == "70,000,000"
+    assert any("not a recommendation" in c for c in record["caveats"]) and evidence
+
+
+def test_a_ranking_can_be_lowest_first_and_leaves_out_small_airports(tools):
+    functions, _ = tools
+    record = call(functions["rank_airports"], "departing_passengers", "new_england", "lowest", 10)
+    codes = [r["airport"] for r in record["figures"]]
+    assert "TNY" not in codes and codes[0] != "BOS" and codes[-2] == "BOS"
+
+
+def test_a_ranking_says_how_many_airports_lack_the_figure(tools):
+    functions, _ = tools
+    record = call(functions["rank_airports"], "taxi_out_time", "new_england")
+    assert "PVD" not in [r["airport"] for r in record["figures"]]
+    assert any("1 airport" in c and "left out" in c for c in record["caveats"])
+
+
+@pytest.mark.parametrize("arguments", [("beauty", "us"), ("growth", "narnia"), ("growth", "us", "sideways")])
+def test_a_ranking_it_cannot_do_is_an_error_not_a_guess(tools, arguments):
+    functions, evidence = tools
+    assert "error" in call(functions["rank_airports"], *arguments) and evidence == []
+
+
+def test_the_weights_can_be_changed_for_one_question(tools):
+    functions, _ = tools
+    standard = call(functions["top_candidates"], "new_england")
+    changed = call(functions["top_candidates"], "new_england", 5, 100)
+    again = call(functions["top_candidates"], "new_england")
+    assert "your weights" in changed["title"] and "your weights" not in again["title"]
+    assert any("passenger growth 100%" in c and "seats filled 0%" in c for c in changed["caveats"])
+    assert again["figures"] == standard["figures"] != changed["figures"]
+
+
+@pytest.mark.parametrize("weights", [{"growth_percent": 120}, {"taxi_out_percent": 50},
+                                     {"taxi_out_percent": 50, "delay_percent": 50, "runway_use_percent": 50}])
+def test_weights_that_make_no_sense_are_an_error(tools, weights):
+    functions, evidence = tools
+    assert "error" in json.loads(functions["top_candidates"]("us", **weights)) and evidence == []
+
+
+def test_changed_weights_say_who_became_or_stopped_being_a_candidate(tools):
+    functions, _ = tools
+    standard = [r["airport"] for r in call(functions["top_candidates"], "us", 10)["figures"][:-1]]
+    changed = call(functions["top_candidates"], "us", 10, 100)
+    new = [r["airport"] for r in changed["figures"][:-1]]
+    note = next(c for c in changed["caveats"] if c.startswith("Against the standard weights"))
+    for code in set(standard) ^ set(new):
+        assert code in note

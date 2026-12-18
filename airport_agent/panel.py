@@ -25,8 +25,16 @@ def _table(rows: list[dict]) -> str:
     return "\n".join(lines + ([""] if lines and notes else []) + notes)
 
 
-def panel_markdown(evidence: list[dict]) -> str:
-    """The "How we got this" panel; empty when the answer used no data."""
+def _cited(evidence: list[dict]) -> list[str]:
+    return _unique([record["period"] for record in evidence] + [s for r in evidence for s in r["sources"]])
+
+
+def panel_markdown(evidence: list[dict], earlier: list[dict] = ()) -> str:
+    """The "How we got this" panel; empty when the answer used no data.
+
+    `earlier` is the evidence behind previous answers in the conversation: its data sources and
+    caveats are not repeated.
+    """
     if not evidence:
         return ""
     parts = ["#### What we looked at"]
@@ -34,21 +42,32 @@ def panel_markdown(evidence: list[dict]) -> str:
         parts += [f"**{record['title']}**", _table(record["figures"])]
         if record.get("also_worth_checking"):
             parts += ["*Also worth checking (incomplete data)*", _table(record["also_worth_checking"])]
-    parts.append("#### Data")
-    parts.append("\n".join(f"- {line}" for line in _unique(
-        [record["period"] for record in evidence] + [s for record in evidence for s in record["sources"]])))
+    shown_data = set(_cited(earlier))
+    shown_caveats = {c for record in earlier for c in record["caveats"]}
+    data = _cited(evidence)
     caveats = _unique(c for record in evidence for c in record["caveats"])
-    if caveats:
-        parts += ["#### Keep in mind", "\n".join(f"- {caveat}" for caveat in caveats)]
+    new_data = [line for line in data if line not in shown_data]
+    new_caveats = [c for c in caveats if c not in shown_caveats]
+    if new_data:
+        parts += ["#### Data", "\n".join(f"- {line}" for line in new_data)]
+    if new_caveats:
+        parts += ["#### Keep in mind", "\n".join(f"- {caveat}" for caveat in new_caveats)]
+    if len(new_data) < len(data) or len(new_caveats) < len(caveats):
+        parts.append("*Data sources and caveats already shown above are not repeated.*")
     return "\n\n".join(part for part in parts if part)
 
 
-def live_lines(evidence: list[dict]) -> list[str]:
-    """One line per airport with its latest live snapshot."""
+def _live_lines(evidence: list[dict]) -> list[str]:
     latest = {code: status for record in evidence for code, status in record.get("right_now", {}).items()}
     return [f"{code}: {s['aircraft']} aircraft nearby, {s['on_ground']} on the ground, "
             f"{s['airborne']} in the air (as of {s['as_of']})" if s["available"]
             else f"{code}: live data unavailable" for code, s in latest.items()]
+
+
+def live_lines(evidence: list[dict], earlier: list[dict] = ()) -> list[str]:
+    """One line per airport with its latest live snapshot, leaving out lines already shown."""
+    shown = set(_live_lines(earlier))
+    return [line for line in _live_lines(evidence) if line not in shown]
 
 
 def about_markdown(data_through: str) -> str:

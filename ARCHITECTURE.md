@@ -13,18 +13,19 @@ BTS public API + FAA runway API + BTS files
 DuckDB file: monthly totals and per-airport figures
       │  Python: scores and rankings
       ▼
-Five tools ──► Gemini chooses a tool and explains the result ──► analyst
+Six tools ──► Gemini chooses a tool and explains the result ──► analyst
       ▲
 OpenSky: aircraft around an airport right now (background only)
 ```
 
 The interface is a Streamlit chat. Under each answer it shows the figures, sources and caveats used, with live aircraft counts in a separate box.
 
-### The five tools
+### The six tools
 
 | Tool | Answers |
 |---|---|
-| Top candidates | Which airports in a region or state have the strongest case |
+| Top candidates | Which airports in a region or state have the strongest case, with other weights if asked |
+| Rank by one figure | Which airports have the most or least of something, such as taxi-out time |
 | Compare airports | How named airports differ on traffic, growth, delays and scores |
 | Airport profile | One airport's figures beside the typical airport |
 | Route mix | Share of long-haul and international departures |
@@ -41,7 +42,7 @@ airport_agent/
   load.py, refresh.py   building and updating the database
   metrics.py, scoring.py   figures, ranks, scores, candidates
   airports.py           finding an airport by code, city or name
-  tools.py              the five tools
+  tools.py              the six tools
   agent.py              instructions, the tool-calling loop, voice
   live.py               OpenSky
   panel.py              "How we got this"
@@ -123,6 +124,7 @@ At SNA, DCA, LGA and JFK, rules restrict flights, so demand may not turn into tr
 | Two scores with fixed, visible weights | Explainable, and adjustable in the settings | The weights are judgment, not fitted to past investment results |
 | Both scores above 50 | Short, defensible list | Airports strong on one side only are left out |
 | Projecting three years of growth | Simple and easy to check | A one-off surge or slump carries forward |
+| Fixed tools; the model writes no queries | Every figure is calculated the same, tested way | Questions outside the tools cannot be answered |
 | A plain tool-calling loop, no agent framework | Little code, easy to follow | No built-in planning or saved state |
 | Live data as background only (OpenSky, no key) | Never distorts a ranking; the app works without it | Adds little to the decision; volunteer receivers can undercount |
 
@@ -158,6 +160,7 @@ if one is provided. Route figures affect the long-haul and international shares 
 
 ## Path to production
 
+- **Open-ended exploration:** let the model write read-only queries for questions no tool covers, with file access switched off and the answers labelled as unverified.
 - **Data:** run the refresh on a schedule with alerts when it fails, with checks for missing months and unknown airport codes; a history of builds so rankings can be compared over time.
 - **Better signals:** gate and terminal floor space, construction costs, airline and master-plan data, to move from earning potential to return on investment.
 - **Model quality:** an automated set of questions with expected answers, run on every change; a check that each figure is attached to the right airport.

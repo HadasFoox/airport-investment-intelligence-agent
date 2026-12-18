@@ -27,6 +27,11 @@ The app opens at http://localhost:8501 and only accepts connections from your ow
 - What is the percentage of long haul flights out of Anchorage airport?
 - What is the unmet flight demand in SFO airport and why?
 
+And beyond those:
+
+- Which airports have the longest taxi-out times?
+- Which airports in New England would be candidates if passenger growth counted for 80%?
+
 You can also record a question with "Or ask by voice"; the app shows what it heard before answering.
 
 Follow-up questions work, for example "What about the second one?". "New chat" starts over.

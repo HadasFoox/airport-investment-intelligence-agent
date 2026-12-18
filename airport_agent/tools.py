@@ -1,4 +1,4 @@
-"""The five tools Gemini can call. Each does its own arithmetic from the stored figures and
+"""The six tools Gemini can call. Each does its own arithmetic from the stored figures and
 returns plain-language figures, so the model only chooses a tool and explains the result."""
 import calendar
 import json
@@ -99,6 +99,47 @@ def _typical_row(scored: pd.DataFrame) -> dict:
     return out
 
 
+# What the person can ask to have airports sorted by: name -> column.
+MEASURES = {"departing_passengers": "passengers", "growth": "growth", "latest_year_growth": "latest_year_growth",
+            "seats_filled": "load_factor", "taxi_out_time": "taxi_out_min",
+            "air_traffic_delays": "nas_delay_share", "departures_per_runway": "flights_per_runway_day",
+            "runways": "open_runways", "airfield_score": "airfield_score", "terminal_score": "terminal_score",
+            "extra_passengers": "extra_passengers_projected"}
+
+
+def _custom_weights(growth: int, airfield: tuple[int, int, int]) -> tuple[dict | None, dict | None]:
+    """(airfield, terminal) weights from percentages; -1 means the standard ones.
+
+    Raises ValueError when the percentages make no sense.
+    """
+    terminal_weights = airfield_weights = None
+    if growth != -1:
+        if not 0 <= growth <= 100:
+            raise ValueError("The weight of passenger growth must be between 0 and 100")
+        terminal_weights = {"growth": growth / 100, "load_factor": (100 - growth) / 100}
+    if any(share != -1 for share in airfield):
+        if any(not 0 <= share <= 100 for share in airfield) or sum(airfield) != 100:
+            raise ValueError("Give all three airfield weights (taxi-out, delays, runway use), adding up to 100")
+        airfield_weights = dict(zip(config.AIRFIELD_WEIGHTS,
+                                    (share / 100 for share in airfield)))
+    return airfield_weights, terminal_weights
+
+
+def _weights_note(airfield: dict, terminal: dict) -> str:
+    return (f"Weights used here, instead of the standard ones: terminal pressure is passenger growth "
+            f"{terminal['growth']:.0%} and seats filled {terminal['load_factor']:.0%}; airfield pressure is "
+            f"taxi-out time {airfield['taxi_out_min']:.0%}, air traffic delays {airfield['nas_delay_share']:.0%} "
+            f"and departures per runway {airfield['flights_per_runway_day']:.0%}.")
+
+
+def _changes(before: set[str], after: set[str]) -> str:
+    """Which airports the changed weights moved in or out of the candidates."""
+    listed = [f"{label}: {', '.join(sorted(codes))}"
+              for label, codes in (("no longer candidates", before - after), ("new candidates", after - before))
+              if codes]
+    return "Against the standard weights, " + ("; ".join(listed) if listed else "the same airports are candidates") + "."
+
+
 def make_tools(con: duckdb.DuckDBPyConnection, evidence: list[dict], live: LiveFeed,
                airfield_weights: dict[str, float] | None = None,
                terminal_weights: dict[str, float] | None = None,
@@ -137,31 +178,99 @@ def make_tools(con: duckdb.DuckDBPyConnection, evidence: list[dict], live: LiveF
         code = resolve_code(con, text)
         return code if code in scored.index else None
 
-    def top_candidates(region: str, limit: int = 5) -> str:
-        """Find the airports with the strongest case for terminal expansion in a region.
+    def top_candidates(region: str, limit: int = 5, growth_percent: int = -1, taxi_out_percent: int = -1,
+                       delay_percent: int = -1, runway_use_percent: int = -1) -> str:
+        """Find the airports with the strongest case for terminal expansion in a region. Use this for where
+        to invest or which airports are strong candidates.
 
         Args:
             region: 'new_england', 'us' for the whole country, or a two-letter state code such as 'MA'.
             limit: How many airports to return, at most 10.
+            growth_percent: Only when the person asks to change the weights: the share of passenger growth
+                in the terminal score, 0 to 100; seats filled gets the rest. -1 keeps the standard 60.
+            taxi_out_percent: Only when asked to change the airfield weights: taxi-out time's share.
+            delay_percent: Air traffic delays' share. Give all three airfield shares, adding up to 100.
+            runway_use_percent: Departures per runway's share. -1 keeps the standard weights.
         """
+        try:
+            codes = codes_in_region(con, region)
+            airfield, terminal = _custom_weights(
+                int(growth_percent), (int(taxi_out_percent), int(delay_percent), int(runway_use_percent)))
+        except ValueError as problem:
+            return failure(str(problem))
+        ranked, note = scored, []
+        if airfield or terminal:
+            ranked = score_airports(stored_metrics(con), airfield or airfield_weights,
+                                    terminal or terminal_weights)
+            note = [_weights_note(airfield or airfield_weights or config.AIRFIELD_WEIGHTS,
+                                  terminal or terminal_weights or config.TERMINAL_WEIGHTS),
+                    _changes(set(rank_candidates(scored, codes).index), set(rank_candidates(ranked, codes).index))]
+        limit = max(1, min(int(limit), MAX_LIMIT))
+        region = _region_name(region)
+        title = f"Strongest expansion candidates: {region}" + (" (your weights)" if note else "")
+        if not codes:
+            return finish(title, [], [f"No airports were found in {region}."])
+        chosen = rank_candidates(ranked, codes).head(limit)
+        also = partial_candidates(ranked, codes, limit)
+        if chosen.empty:
+            return finish(title, [], [
+                f"No airport in {region} is both growing and above 50 on both pressure scores, "
+                "so none is a candidate.", *note], also_worth_checking=[_figures(c, r) for c, r in also.iterrows()])
+        figures = [_figures(code, row) for code, row in chosen.iterrows()] + [_typical_row(ranked)]
+        return finish(title, figures, [*SCORE_CAVEATS, *note], list(chosen.index),
+                      also_worth_checking=[_figures(code, row) for code, row in also.iterrows()])
+
+    def rank_airports(measure: str, region: str = "us", order: str = "highest", limit: int = 5) -> str:
+        """List the airports with the most or least of one figure, such as the longest taxi-out time or the
+        fastest passenger growth. This sorts a single figure; it does not say where to invest.
+
+        Args:
+            measure: One of 'departing_passengers', 'growth', 'latest_year_growth', 'seats_filled',
+                'taxi_out_time', 'air_traffic_delays', 'departures_per_runway', 'runways',
+                'airfield_score', 'terminal_score' or 'extra_passengers'.
+            region: 'new_england', 'us' for the whole country, or a two-letter state code such as 'MA'.
+            order: 'highest' or 'lowest'.
+            limit: How many airports to return, at most 10.
+        """
+        column = MEASURES.get((measure or "").strip().lower())
+        if column is None:
+            return failure(f"Cannot rank by {measure!r}; use one of: {', '.join(MEASURES)}")
+        order = (order or "").strip().lower()
+        if order not in ("highest", "lowest"):
+            return failure(f"The order must be 'highest' or 'lowest', not {order!r}")
         try:
             codes = codes_in_region(con, region)
         except ValueError as problem:
             return failure(str(problem))
         limit = max(1, min(int(limit), MAX_LIMIT))
-        region = _region_name(region)
-        title = f"Strongest expansion candidates: {region}"
-        if not codes:
-            return finish(title, [], [f"No airports were found in {region}."])
-        chosen = rank_candidates(scored, codes).head(limit)
-        also = partial_candidates(scored, codes, limit)
-        if chosen.empty:
-            return finish(title, [], [
-                f"No airport in {region} is both growing and above 50 on both pressure scores, "
-                "so none is a candidate."], also_worth_checking=[_figures(c, r) for c, r in also.iterrows()])
-        figures = [_figures(code, row) for code, row in chosen.iterrows()] + [_typical_row(scored)]
-        return finish(title, figures, SCORE_CAVEATS, list(chosen.index),
-                      also_worth_checking=[_figures(code, row) for code, row in also.iterrows()])
+        label, fmt = next((label, fmt) for name, label, fmt in FIELDS if name == column)
+        compared = scored[scored.eligible & scored.index.isin(codes)]
+        values = compared[column].dropna().sort_values(ascending=order == "lowest", kind="stable")
+        chosen = list(values.index[:limit])
+        figures = [{"airport": code, "name": scored.loc[code, "name"], label: fmt(values[code])}
+                   for code in chosen]
+        everywhere = scored.loc[scored.eligible, column].median()
+        if figures and not pd.isna(everywhere):
+            figures.append({"airport": "Typical airport",
+                            "name": f"Median of the {int(scored.eligible.sum())} airports compared",
+                            label: fmt(everywhere)})
+        where = _region_name(region)
+        caveats = ["This sorts one figure on its own; it is not a recommendation to invest.",
+                   f"Only airports with at least {config.MIN_PASSENGERS:,} departing passengers a year are listed."]
+        left_out = len(compared) - len(values)
+        if left_out:
+            caveats.append(f"{left_out} airport{'s' if left_out > 1 else ''} in {where} lack this figure "
+                           "and are left out.")
+        if not chosen:
+            caveats.append(f"No compared airport in {where} has this figure.")
+        if column in ("airfield_score", "terminal_score"):
+            caveats += SCORE_CAVEATS[:2]
+        if column in ("taxi_out_min", "nas_delay_share"):
+            caveats.append(SCORE_CAVEATS[2])
+        if column == "extra_passengers_projected":
+            caveats.append(SCORE_CAVEATS[3])
+        caveats += [LEGAL_LIMITS[code] for code in chosen if code in LEGAL_LIMITS]
+        return finish(f"{order.title()} {label.lower()}: {where}", figures, caveats, chosen)
 
     def compare_airports(codes: list[str]) -> str:
         """Compare airports side by side on traffic, growth, delays and the two pressure scores.
@@ -242,4 +351,4 @@ def make_tools(con: duckdb.DuckDBPyConnection, evidence: list[dict], live: LiveF
         return finish(f"Right now at {found}", [{"airport": found, "name": scored.loc[found, "name"]}],
                       [], period_text=text, live_known={found: status})
 
-    return [top_candidates, compare_airports, airport_profile, route_mix_for, current_activity]
+    return [top_candidates, rank_airports, compare_airports, airport_profile, route_mix_for, current_activity]

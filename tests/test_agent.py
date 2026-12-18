@@ -53,13 +53,13 @@ def test_earlier_turns_and_the_new_question_are_sent_in_order(con, requests_made
     assert texts(client.requests[0]["contents"]) == [("user", "hi"), ("model", "hello"), ("user", "And SFO?")]
 
 
-def test_the_request_names_the_model_the_five_tools_and_the_call_limit(con, requests_made):
+def test_the_request_names_the_model_the_six_tools_and_the_call_limit(con, requests_made):
     client = FakeClient()
     answer(client, con, LiveFeed(), [], "Hello")
     request = client.requests[0]
     assert request["model"] == config.MODEL
     assert {fn.__name__ for fn in request["config"].tools} == {
-        "top_candidates", "compare_airports", "airport_profile", "route_mix_for", "current_activity"}
+        "top_candidates", "rank_airports", "compare_airports", "airport_profile", "route_mix_for", "current_activity"}
     assert request["config"].automatic_function_calling.maximum_remote_calls == 9
 
 
