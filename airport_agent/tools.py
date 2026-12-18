@@ -216,7 +216,14 @@ def make_tools(con: duckdb.DuckDBPyConnection, evidence: list[dict], live: LiveF
         caveats = ["'All flights' includes cargo flights, which can be a large part of the total at some "
                    "airports; 'passenger flights' leaves them out.",
                    "Distances are measured between airports, not along the route flown."]
-        return finish(f"Route mix: {found}", [row], caveats, [found])
+        info = build_info(con)
+        older = None
+        routes_through = info.get("routes_through", info["data_through"])
+        if routes_through != info["data_through"]:
+            month = month_name(routes_through)
+            older = f"Route figures through {month} (latest 12 months)"
+            caveats.append(f"Route figures are older than the rest: they could not be updated and run through {month}.")
+        return finish(f"Route mix: {found}", [row], caveats, [found], period_text=older)
 
     def current_activity(code: str) -> str:
         """Show the aircraft around an airport right now: how many, and how many are on the ground.

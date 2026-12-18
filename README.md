@@ -59,9 +59,21 @@ python scripts/refresh.py
   can take 5 minutes for each). On a laptop, stop it from sleeping: `caffeinate -i python scripts/refresh.py` on a Mac.
 - **Later runs** first ask for the newest month. If there is nothing new, nothing else happens.
 - **If a fetch fails,** the run stops and the current database is left as it was. Run it again.
+- **The exception is route detail** (destinations and distances), which comes from BTS's download page and is
+  the step most likely to break. If only that fails, everything else still updates, the older route figures
+  are kept, the run prints a warning, and answers that use them say how far they run.
 - `--all` downloads the route and on-time files again, to pick up corrections BTS made to earlier months.
 
-Nothing is downloaded or placed by hand. Files are kept in `data/cache/`.
+Normally nothing is downloaded or placed by hand. Files are kept in `data/cache/`.
+
+**If the route download stays broken,** get the file yourself and the script will use it:
+
+1. Search BTS TranStats for "T-100 Segment (All Carriers)" and open its download page.
+2. Choose all geography, the year, all periods, and the fields that give these columns: YEAR, MONTH,
+   ORIGIN, DEST, CLASS, DEPARTURES_PERFORMED, SEATS, PASSENGERS, DISTANCE.
+3. Save the zip as `data/cache/t100/t100_<year>.zip`, for example `t100_2026.zip`. Do this for each year
+   the latest 12 months touch.
+4. Run `python scripts/refresh.py` again.
 
 BTS publishes monthly, on no fixed day, so a weekly run is enough. With cron, every Monday:
 

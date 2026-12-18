@@ -199,3 +199,13 @@ def test_the_region_is_named_as_a_person_would_say_it(tools, region, shown):
     functions, _ = tools
     result = call(functions["top_candidates"], region)
     assert result["title"].endswith(shown) and not any("new_england" in c for c in result["caveats"])
+
+
+def test_route_figures_older_than_the_rest_say_so(con, tools):
+    functions, _ = tools
+    record = call(functions["route_mix_for"], "ANC")
+    assert not any("older" in c for c in record["caveats"])
+    con.execute("insert into build_info values ('routes_through', '2026-06')")
+    record = call(functions["route_mix_for"], "ANC")
+    assert record["period"] == "Route figures through June 2026 (latest 12 months)"
+    assert any("older than the rest" in c and "June 2026" in c for c in record["caveats"])

@@ -7,7 +7,7 @@ import duckdb
 import pandas as pd
 
 from airport_agent.config import BTS_CODE_ALIASES, CODE_OVERRIDES, FAA_CODE_ALIASES, MIN_RUNWAY_FT
-from airport_agent.metrics import airport_metrics, latest_window
+from airport_agent.metrics import airport_metrics, build_info, latest_window
 
 T100_COLUMNS = ["YEAR", "MONTH", "ORIGIN", "DEST", "CLASS",
                 "DEPARTURES_PERFORMED", "SEATS", "PASSENGERS", "DISTANCE"]
@@ -142,14 +142,28 @@ def _airports(raw_dir: Path) -> pd.DataFrame:
     })
 
 
-def build_database(raw_dir: Path, db_path: Path) -> list[tuple[str, int]]:
+def _kept_routes(db_path: Path) -> tuple[pd.DataFrame, str]:
+    """The route detail an existing database holds, and the month it runs through."""
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        info = build_info(con)
+        return con.execute("select * from segments").df(), info.get("routes_through", info["data_through"])
+
+
+def build_database(raw_dir: Path, db_path: Path, routes_from: Path | None = None) -> list[tuple[str, int]]:
     """Build the database. Nothing is written unless every input is complete.
+
+    `routes_from` names a database whose route detail is carried over, for when newer
+    route files cannot be had.
 
     Returns the codes in the traffic data that match no airport, with their
     passengers in the latest 12 months, largest first.
     """
     traffic, latest = _traffic(raw_dir)
-    tables = {"airports": _airports(raw_dir), "traffic": traffic, "segments": _segments(raw_dir, latest),
+    if routes_from:
+        segments, routes_through = _kept_routes(routes_from)
+    else:
+        segments, routes_through = _segments(raw_dir, latest), None
+    tables = {"airports": _airports(raw_dir), "traffic": traffic, "segments": segments,
               "ontime": _ontime(raw_dir, latest)}
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -168,6 +182,7 @@ def build_database(raw_dir: Path, db_path: Path) -> list[tuple[str, int]]:
         con.execute("create table build_info(key varchar, value varchar)")
         con.executemany("insert into build_info values (?, ?)", [
             ("data_through", f"{year}-{month:02d}"), ("min_runway_ft", str(MIN_RUNWAY_FT)),
+            ("routes_through", routes_through or f"{year}-{month:02d}"),
             ("traffic_source", "bts_api")])
     partial.replace(db_path)
 

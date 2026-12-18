@@ -118,8 +118,9 @@ It first asks the BTS API for its newest month, so a run with nothing new costs 
 from BTS's public data API, and runways from FAA records served by USDOT. We found no public API for two things
 the assignment needs: route distances (share of long-haul flights) and taxi-out times and delays (the airfield
 score). The script fetches those as files, from the request BTS's download page makes and from its monthly
-archive. The risk is that a change to that page breaks the refresh; it then stops with a clear message and keeps
-the current database.
+archive. The page download is the fragile step, so it is not allowed to block an update: if it fails, everything else is
+refreshed, the older route figures are kept and labelled with their date, and a file downloaded by hand is used
+if one is provided. Route figures affect the long-haul and international shares only, never a score.
 
 ## Path to production
 
