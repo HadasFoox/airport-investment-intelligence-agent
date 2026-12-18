@@ -7,18 +7,16 @@ How it works, how airports are scored and where AI is used: [ARCHITECTURE.md](AR
 
 ## Run it
 
-You need Python 3.11 or newer and a [Google AI Studio](https://aistudio.google.com/) API key.
-The database is included, so there is nothing to download.
+You need [Docker](https://www.docker.com/products/docker-desktop/) and a [Google AI Studio](https://aistudio.google.com/) API key.
+Everything else is installed inside the container, and the database is included, so there is nothing to download.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
 echo "GEMINI_API_KEY=your-key-here" > .env
-streamlit run app.py
+docker compose up --build
 ```
 
-The app opens at http://localhost:8501 and only accepts connections from your own computer.
+Open http://localhost:8501; only your own computer can reach it. Stop it with Ctrl+C.
+If that port is taken, use `PORT=8600 docker compose up` and open port 8600.
 
 ## What to ask
 
@@ -46,22 +44,24 @@ Both model names are in `airport_agent/config.py`.
 ## Tests
 
 ```bash
-pytest -q                          # no key or network needed
-python scripts/check_answers.py    # asks the real model; lists any number the data did not provide
+docker compose run --rm app pytest -q                          # makes no calls to outside services
+docker compose run --rm app python scripts/check_answers.py    # asks the real model; lists any number the data did not provide
 ```
 
 ## Updating the data
 
-The included database runs through August 2026. One command fetches the data and rebuilds it:
+The included database runs through August 2026. One command fetches the data and rebuilds it, and a second restarts the app
+with the new database:
 
 ```bash
-python scripts/refresh.py
+docker compose run --rm -v "$PWD/data:/app/data" app python scripts/refresh.py
+docker compose up --build
 ```
 
 - **Traffic per airport** comes from the BTS public API and **runways** from the FAA records USDOT serves.
   Route distances and on-time performance have no public API, so the script downloads those BTS files.
 - **A first run with no files** takes a while, mostly the on-time files (about 30 MB a month, 12 months; BTS
-  can take 5 minutes for each). On a laptop, stop it from sleeping: `caffeinate -i python scripts/refresh.py` on a Mac.
+  can take 5 minutes for each). On a laptop, stop it from sleeping while it runs, for example by putting `caffeinate -i ` before the command on a Mac.
 - **Later runs** first ask for the newest month. If there is nothing new, nothing else happens.
 - **If a fetch fails,** the run stops and the current database is left as it was. Run it again.
 - **The exception is route detail** (destinations and distances), which comes from BTS's download page and is
@@ -78,12 +78,12 @@ Normally nothing is downloaded or placed by hand. Files are kept in `data/cache/
    ORIGIN, DEST, CLASS, DEPARTURES_PERFORMED, SEATS, PASSENGERS, DISTANCE.
 3. Save the zip as `data/cache/t100/t100_<year>.zip`, for example `t100_2026.zip`. Do this for each year
    the latest 12 months touch.
-4. Run `python scripts/refresh.py` again.
+4. Run the update command again.
 
 BTS publishes monthly, on no fixed day, so a weekly run is enough. With cron, every Monday:
 
 ```bash
-0 6 * * 1 cd /path/to/project && .venv/bin/python scripts/refresh.py
+0 6 * * 1 cd /path/to/project && docker compose run --rm -T -v "$PWD/data:/app/data" app python scripts/refresh.py && docker compose up -d --build
 ```
 
 ## Scoring settings

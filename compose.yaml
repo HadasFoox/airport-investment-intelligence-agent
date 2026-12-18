@@ -1,0 +1,6 @@
+services:
+  app:
+    build: .
+    env_file: .env          # your Gemini key, read when the container starts, never built into the image
+    ports:
+      - "127.0.0.1:${PORT:-8501}:8501"   # reachable from this computer only
