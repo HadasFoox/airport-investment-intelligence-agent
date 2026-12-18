@@ -125,3 +125,17 @@ def test_an_unclear_recording_asks_the_person_to_try_again(asked, monkeypatch, h
     speak(monkeypatch, heard)
     at = app()
     assert "try again" in at.warning[0].value and asked == [] and len(at.chat_message) == 0
+
+
+def test_a_refreshed_database_reaches_the_running_app(asked):
+    at = app()
+    new = config.DB_PATH.with_name("new.duckdb")
+    with duckdb.connect(str(new)) as con:
+        con.execute("create table airport_metrics(code varchar)")
+        con.execute("create table build_info(key varchar, value varchar)")
+        con.execute("insert into build_info values ('data_through', '2026-10'), ('min_runway_ft', '5000'), "
+                    "('traffic_source', 'bts_api')")
+    new.replace(config.DB_PATH)
+    at.run()
+    assert not at.exception
+    assert "Data through October 2026" in "\n".join(m.value for m in at.sidebar.markdown)

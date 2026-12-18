@@ -2,7 +2,7 @@
 import duckdb
 import pandas as pd
 
-from airport_agent.config import LONG_HAUL_MILES, MIN_RUNWAY_FT
+from airport_agent.config import LONG_HAUL_MILES, MIN_RUNWAY_FT, US_TERRITORIES
 
 PASSENGER_CLASSES = ("F", "L")  # scheduled and non-scheduled passenger; G and P are cargo
 
@@ -93,11 +93,12 @@ def airport_metrics(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
 
 def route_mix(con: duckdb.DuckDBPyConnection, code: str) -> dict:
     """Departures from an airport in the latest 12 months, by distance and by destination country."""
+    abroad_excludes = ", ".join(f"'{country}'" for country in ("US", *US_TERRITORIES))
     sql = f"""
     with m as (select max(year * 12 + month - 1) as latest from segments)
     select sum(s.departures) as departures,
            sum(s.departures) filter (where s.distance > {LONG_HAUL_MILES}) as long_haul,
-           sum(s.departures) filter (where d.country is not null and d.country <> 'US') as international
+           sum(s.departures) filter (where d.country is not null and d.country not in ({abroad_excludes})) as international
     from segments s, m
     left join airports d on d.code = s.dest
     where s.origin = ? and s.year * 12 + s.month - 1 > m.latest - 12 {{classes}}

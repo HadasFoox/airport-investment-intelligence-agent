@@ -114,3 +114,11 @@ def test_a_surge_in_the_latest_year_stays_in_the_growth_rate_and_the_earlier_rat
 def test_a_dip_in_the_latest_year_stays_in_the_growth_rate(con):
     row = _three_years(con, 1_000_000, 1_210_000, 1_100_000)   # +10% a year, then -9%
     assert row.growth == pytest.approx(1.1 ** (1 / 3) - 1)
+
+
+def test_flights_to_us_territories_are_not_international(con):
+    airport(con, "SJU", country="PR")
+    airport(con, "LHR", country="GB")
+    traffic(con, "AAA", "SJU", months=[LATEST[0]], dep=60)
+    traffic(con, "AAA", "LHR", months=[LATEST[0]], dep=40)
+    assert route_mix(con, "AAA")["all_flights"]["international_share"] == 0.4

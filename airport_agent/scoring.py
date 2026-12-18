@@ -2,7 +2,7 @@
 import pandas as pd
 
 from airport_agent.config import (AIRFIELD_WEIGHTS, CANDIDATE_MIN_SCORE, FLAT_RATIO, JUMP_MIN_GAP,
-                                  JUMP_RATIO, MIN_PASSENGERS, PARTIAL_MAX_MISSING, PROJECTION_YEARS,
+                                  JUMP_RATIO, MIN_PASSENGERS, PARTIAL_MAX_MISSING, PROJECTION_YEARS, SHARED_SOURCE,
                                   TERMINAL_WEIGHTS)
 
 INGREDIENTS = [*AIRFIELD_WEIGHTS, *TERMINAL_WEIGHTS]
@@ -52,7 +52,7 @@ def _trend_note(row: pd.Series) -> str | None:
         return None
     if (not pd.isna(before) and latest > JUMP_RATIO * max(before, 0)
             and latest - before > JUMP_MIN_GAP):
-        return (f"Growth jumped to {latest:.1%} in the latest year, against {before:.1%} a year earlier; "
+        return (f"Growth jumped to {latest:.1%} in the latest year, against {before:.1%} a year on average over the two years before; "
                 f"the score and the projection use the full three-year rate of {growth:.1%}")
     if pd.isna(growth) or growth <= 0:
         return None
@@ -106,11 +106,12 @@ def rank_candidates(scored: pd.DataFrame, codes: list[str] | None = None) -> pd.
 def partial_candidates(scored: pd.DataFrame, codes: list[str] | None = None, limit: int = 5) -> pd.DataFrame:
     """Airports with missing data that are still worth a look, listed apart from the candidates.
 
-    Only airports that are growing, lack at most PARTIAL_MAX_MISSING ingredients, have every
+    Only airports that are growing, lack data from at most PARTIAL_MAX_MISSING sources, have every
     score they do have above CANDIDATE_MIN_SCORE, and would rank among the top `limit`
     results by extra passengers (any amount when fewer than `limit` candidates exist).
     """
-    missing = scored[INGREDIENTS].isna().sum(axis=1)
+    sources = scored[INGREDIENTS].isna().T.groupby(lambda name: SHARED_SOURCE.get(name, name)).any()
+    missing = sources.sum()
     airfield, terminal = scored.airfield_score, scored.terminal_score
     partial = scored[scored.eligible & (missing >= 1) & (missing <= PARTIAL_MAX_MISSING)
                      & (scored.growth > 0)

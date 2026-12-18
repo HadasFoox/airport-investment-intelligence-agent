@@ -14,7 +14,7 @@ T100_COLUMNS = ["YEAR", "MONTH", "ORIGIN", "DEST", "CLASS",
 ONTIME_COLUMNS = ["Year", "Month", "Origin", "Dest", "TaxiOut", "ArrDel15", "NASDelay", "Cancelled"]
 AIRPORT_COLUMNS = ["ident", "type", "name", "iata_code", "iso_country", "iso_region",
                    "municipality", "latitude_deg", "longitude_deg", "scheduled_service"]
-RUNWAY_COLUMNS = ["ARPT_ID", "RWY_ID", "RWY_LEN"]  # from the FAA service
+RUNWAY_COLUMNS = ["ARPT_ID", "RWY_ID", "RWY_LEN", "SURFACE_TYPE_CODE"]  # from the FAA service
 TRAFFIC_COLUMNS = ["year", "month", "code", "departures", "passengers", "seats"]  # from the BTS API
 
 Month = tuple[int, int]
@@ -121,7 +121,8 @@ def _ontime(raw_dir: Path, window: range) -> pd.DataFrame:
 
 def _airports(raw_dir: Path) -> pd.DataFrame:
     runways = pd.concat(_read(raw_dir / "faa_runways.csv", RUNWAY_COLUMNS, dtype={"RWY_ID": str, "ARPT_ID": str}))
-    usable = runways[~runways.RWY_ID.fillna("").str.startswith("H") & (runways.RWY_LEN >= MIN_RUNWAY_FT)]
+    usable = runways[~runways.RWY_ID.fillna("").str.startswith("H") & (runways.SURFACE_TYPE_CODE != "WATER")
+                     & (runways.RWY_LEN >= MIN_RUNWAY_FT)]
     open_runways = usable.ARPT_ID.replace(FAA_CODE_ALIASES).value_counts()
 
     airports = pd.concat(_read(raw_dir / "airports.csv", AIRPORT_COLUMNS))

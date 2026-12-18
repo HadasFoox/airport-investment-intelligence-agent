@@ -22,9 +22,9 @@ def airport_rows():
     ]
 
 
-def runway(code, length, rwy_id="09/27"):
+def runway(code, length, rwy_id="09/27", surface="ASPH"):
     """A runway as the FAA service lists it."""
-    return {"ARPT_ID": code, "RWY_ID": rwy_id, "RWY_LEN": length}
+    return {"ARPT_ID": code, "RWY_ID": rwy_id, "RWY_LEN": length, "SURFACE_TYPE_CODE": surface}
 
 
 def traffic_rows(months, code="AAA", passengers=800):
@@ -185,3 +185,8 @@ def test_a_database_built_with_other_rules_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr("airport_agent.metrics.MIN_RUNWAY_FT", 6000)
     with pytest.raises(StaleDatabase, match="rebuild"):
         stored_metrics(con)
+
+
+def test_water_lanes_are_not_runways(tmp_path):
+    con = build(tmp_path, runways=[runway("AAA", 9000), runway("AAA", 5090, "08W/26W", "WATER")])
+    assert con.execute("select open_runways from airports where code='AAA'").fetchone() == (1,)

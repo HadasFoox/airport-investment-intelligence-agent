@@ -139,7 +139,7 @@ def test_a_sharp_jump_is_flagged_and_the_projection_keeps_the_actual_three_year_
                                            "growth_before_latest": 0.10, "latest_year_growth": 0.50},
                                    "X": {**COLD}}))
     assert scored.loc["CAK", "trend_note"] == (
-        "Growth jumped to 50.0% in the latest year, against 10.0% a year earlier; "
+        "Growth jumped to 50.0% in the latest year, against 10.0% a year on average over the two years before; "
         "the score and the projection use the full three-year rate of 22.0%")
     assert scored.loc["CAK", "growth_projected"] == pytest.approx(1.22**5 - 1)
 
@@ -200,11 +200,11 @@ def _missing(*names):
     return {name: None for name in names}
 
 
-def test_an_airport_missing_more_than_the_allowed_ingredients_is_never_listed():
+def test_an_airport_missing_more_than_the_allowed_sources_is_never_listed():
     scored = score_airports(frame({
         "FULL": {**HOT, "growth": 0.10},
         "ONE_MISSING": {**_missing("taxi_out_min"), "growth": 0.09, "load_factor": 0.9},
-        "TWO_MISSING": {**_missing("taxi_out_min", "nas_delay_share"), "growth": 0.09, "load_factor": 0.9},
+        "TWO_MISSING": {**_missing("taxi_out_min", "load_factor"), "growth": 0.09},
         "LOW": {**COLD}}))
     assert list(partial_candidates(scored).index) == ["ONE_MISSING"]
 
@@ -227,3 +227,11 @@ def test_a_listed_airport_must_rank_among_the_results_being_shown():
     assert len(rank_candidates(scored)) == 3
     assert list(partial_candidates(scored, limit=3).index) == ["BIG_GAP"]       # SMALL_GAP would not make the top 3
     assert set(partial_candidates(scored, limit=5).index) == {"BIG_GAP", "SMALL_GAP"}  # fewer than 5 candidates: any size
+
+
+def test_the_two_figures_from_the_on_time_data_count_as_one_missing_source():
+    scored = score_airports(frame({
+        "FULL": {**HOT, "growth": 0.10},
+        "NO_ON_TIME": {**_missing("taxi_out_min", "nas_delay_share"), "growth": 0.09, "load_factor": 0.9},
+        "LOW": {**COLD}}))
+    assert list(partial_candidates(scored).index) == ["NO_ON_TIME"]

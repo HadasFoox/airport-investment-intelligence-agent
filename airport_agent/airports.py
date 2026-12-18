@@ -1,5 +1,9 @@
 """Finding airports by what a person would type, and by region."""
+import re
+
 import duckdb
+
+from airport_agent.config import MIN_PASSENGERS
 
 NEW_ENGLAND = ("CT", "ME", "MA", "NH", "RI", "VT")
 ALIASES = {"LA": "LAX", "L.A.": "LAX"}  # what people say that is not an airport code or city name
@@ -21,15 +25,20 @@ def resolve_code(con: duckdb.DuckDBPyConnection, text: str) -> str | None:
     if len(upper) == 3 and upper.isalnum() and _exists(con, upper):
         return upper
     lowered = text.lower()
-    pattern = f"%{lowered}%" if len(lowered) >= 3 else None
+    if len(lowered) < 3:
+        return None
+    # A city or part of one ("Vegas", "Dallas" in "Dallas-Fort Worth"), or part of an airport name.
+    # Airports busy enough to be compared come first, then a city match over a name match.
+    city = rf"\b{re.escape(lowered)}\b"
     row = con.execute("""
         select a.code
         from airports a
         left join (select code, sum(passengers) as passengers
                    from traffic group by code) t on t.code = a.code
-        where lower(a.city) = ? or lower(a.name) like ?
-        order by (lower(a.city) = ?) desc, coalesce(t.passengers, 0) desc, a.code
-        limit 1""", [lowered, pattern, lowered]).fetchone()
+        where regexp_matches(lower(a.city), ?) or lower(a.name) like ?
+        order by (coalesce(t.passengers, 0) >= ?) desc, regexp_matches(lower(a.city), ?) desc,
+                 coalesce(t.passengers, 0) desc, a.code
+        limit 1""", [city, f"%{lowered}%", MIN_PASSENGERS, city]).fetchone()
     return row[0] if row else None
 
 

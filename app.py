@@ -1,5 +1,6 @@
 """The chat screen. Run with: streamlit run app.py"""
 import logging
+import os
 
 import duckdb
 import streamlit as st
@@ -18,8 +19,18 @@ EXAMPLES = [
 
 
 @st.cache_resource
+def opened(path: str) -> dict:
+    return {}
+
+
 def database(path: str) -> duckdb.DuckDBPyConnection:
-    return duckdb.connect(path, read_only=True)
+    """The open database, reopened when a refresh has replaced the file."""
+    held, version = opened(path), os.stat(path).st_mtime_ns
+    if held.get("version") != version:
+        if "con" in held:
+            held["con"].close()  # DuckDB keeps serving the old file while any handle on it is open
+        held.update(con=duckdb.connect(path, read_only=True), version=version)
+    return held["con"]
 
 
 @st.cache_resource

@@ -209,3 +209,10 @@ def test_route_figures_older_than_the_rest_say_so(con, tools):
     record = call(functions["route_mix_for"], "ANC")
     assert record["period"] == "Route figures through June 2026 (latest 12 months)"
     assert any("older than the rest" in c and "June 2026" in c for c in record["caveats"])
+
+
+def test_the_sources_shown_are_the_ones_the_data_comes_from(tools):
+    functions, evidence = tools
+    call(functions["airport_profile"], "BOS")
+    listed = " ".join(evidence[-1]["sources"])
+    assert "FAA" in listed and "OurAirports" not in listed.split("Runways")[1]

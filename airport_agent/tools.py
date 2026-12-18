@@ -14,9 +14,11 @@ from airport_agent.scoring import (INGREDIENTS, LABELS, partial_candidates, rank
                                    score_airports, typical)
 
 MAX_LIMIT = 10
-SOURCES = ["Passenger and flight counts: US Bureau of Transportation Statistics (T-100)",
-           "Taxi-out times and delays: US Bureau of Transportation Statistics (on-time performance)",
-           "Runways: OurAirports"]
+SOURCES = ["Passenger and flight counts: US Bureau of Transportation Statistics (T-100), public data API",
+           "Route distances, taxi-out times and delays: US Bureau of Transportation Statistics "
+           "(T-100 and on-time performance)",
+           "Airport names and locations: OurAirports",
+           "Runways: FAA records published by the US Department of Transportation"]
 LEGAL_LIMITS = {
     "SNA": "SNA: a local agreement limits its flights and passengers, so growth here may be capped by that "
            "agreement rather than by space.",
@@ -215,7 +217,8 @@ def make_tools(con: duckdb.DuckDBPyConnection, evidence: list[dict], live: LiveF
                 row[f"International share of {label}"] = _pct(part["international_share"])
         caveats = ["'All flights' includes cargo flights, which can be a large part of the total at some "
                    "airports; 'passenger flights' leaves them out.",
-                   "Distances are measured between airports, not along the route flown."]
+                   "Distances are measured between airports, not along the route flown.",
+                   "Flights to US territories such as Puerto Rico count as domestic."]
         info = build_info(con)
         older = None
         routes_through = info.get("routes_through", info["data_through"])

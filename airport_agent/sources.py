@@ -9,6 +9,7 @@ import html
 import re
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 import requests
@@ -32,7 +33,11 @@ class FetchError(RuntimeError):
 
 def _valid(path: Path, name: str) -> bool:
     if name.endswith(".zip"):
-        return zipfile.is_zipfile(path) and zipfile.ZipFile(path).testzip() is None
+        try:
+            with zipfile.ZipFile(path) as archive:
+                return archive.testzip() is None
+        except (zipfile.BadZipFile, zlib.error, EOFError, OSError):
+            return False
     return path.stat().st_size > 0 and not path.read_bytes()[:200].lstrip().startswith(b"<")
 
 
@@ -161,11 +166,11 @@ def fetch_runways(session, target: Path) -> None:
     rows, offset = [], 0
     while True:
         page = _ask_api(session, RUNWAYS, {
-            "where": "1=1", "outFields": "ARPT_ID,RWY_ID,RWY_LEN", "returnGeometry": "false",
+            "where": "1=1", "outFields": "ARPT_ID,RWY_ID,RWY_LEN,SURFACE_TYPE_CODE", "returnGeometry": "false",
             "orderByFields": "OBJECTID", "resultOffset": offset, "resultRecordCount": 2000, "f": "json"})
         try:
             found = [record["attributes"] for record in page["features"]]
-            rows += [[r["ARPT_ID"], r["RWY_ID"], r["RWY_LEN"]] for r in found]
+            rows += [[r["ARPT_ID"], r["RWY_ID"], r["RWY_LEN"], r["SURFACE_TYPE_CODE"]] for r in found]
         except (KeyError, TypeError):
             raise FetchError("The FAA runway service may have changed: it returned no runway records.")
         if not page.get("exceededTransferLimit") or not found:
@@ -173,7 +178,7 @@ def fetch_runways(session, target: Path) -> None:
         offset += len(found)
     if not rows:
         raise FetchError("The FAA runway service returned no records.")
-    _write_csv(target, ["ARPT_ID", "RWY_ID", "RWY_LEN"], rows)
+    _write_csv(target, ["ARPT_ID", "RWY_ID", "RWY_LEN", "SURFACE_TYPE_CODE"], rows)
 
 
 class Sources:

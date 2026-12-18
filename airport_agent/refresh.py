@@ -93,7 +93,7 @@ def refresh(cache: Path, db_path: Path, sources, everything: bool = False, repor
     for index in range(last - 11, last + 1):
         year, month = index // 12, index % 12 + 1
         target = cache / "ontime" / f"ontime_{year}_{month:02d}.zip"
-        if everything or not target.exists():
+        if everything or not zipfile.is_zipfile(target):
             report(f"Fetching on-time flights for {year}-{month:02d}...")
             sources.ontime_month(year, month, target)
 

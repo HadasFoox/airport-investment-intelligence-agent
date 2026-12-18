@@ -3,7 +3,7 @@
     python scripts/refresh.py          # fetch what is new and rebuild
     python scripts/refresh.py --all    # fetch everything again
 
-A first run fetches all the history the scoring needs. Run it once a month after that.
+A first run fetches all the history the scoring needs. Run it weekly after that.
 """
 import argparse
 import sys

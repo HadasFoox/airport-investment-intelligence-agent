@@ -50,3 +50,29 @@ def test_a_state_code_in_any_case_and_us_wide(con):
 def test_an_unknown_region_is_an_error_that_lists_what_is_allowed(con):
     with pytest.raises(ValueError, match="new_england"):
         codes_in_region(con, "narnia")
+
+
+BUSY = [
+    ("DFW", "Dallas-Fort Worth", "Dallas Fort Worth International Airport", 40_000_000),
+    ("DAL", "Dallas", "Dallas Love Field", 8_000_000),
+    ("CVG", "Cincinnati / Covington", "Cincinnati Northern Kentucky International Airport", 4_000_000),
+    ("LUK", "Cincinnati", "Cincinnati Municipal Airport Lunken Field", 1_700),
+    ("BOS", "Boston", "General Edward Lawrence Logan International Airport", 20_000_000),
+    ("LGU", "Logan", "Logan-Cache Airport", 1_400),
+    ("LAS", "Las Vegas", "Harry Reid International Airport", 25_000_000),
+    ("VGT", "Las Vegas", "North Las Vegas Airport", 40),
+    ("HNL", "Honolulu, Oahu", "Daniel K Inouye International Airport", 10_000_000),
+    ("PVD", "Providence/Warwick", "T F Green International Airport", 2_000_000),
+    ("DCA", "Washington", "Ronald Reagan Washington National Airport", 11_000_000),
+    ("BWI", "Baltimore", "Baltimore/Washington International Airport", 13_000_000)]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Dallas", "DFW"), ("Fort Worth", "DFW"), ("Cincinnati", "CVG"), ("Logan", "BOS"), ("Vegas", "LAS"),
+    ("Honolulu", "HNL"), ("Providence", "PVD"), ("Washington", "DCA")])
+def test_a_city_name_means_the_airport_people_travel_through(text, expected):
+    db = new_db()
+    for code, city, name, pax in BUSY:
+        airport(db, code, city=city, name=name)
+        traffic(db, code, "XXX", months=[(2026, 9)], pax=pax)
+    assert resolve_code(db, text) == expected

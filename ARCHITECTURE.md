@@ -1,7 +1,5 @@
 # Airport Investment Intelligence Agent: Architecture
 
-*Working draft. It will be updated when the project is finished.*
-
 ## The question it answers
 
 Where in the US would renovating or expanding an airport terminal pay off, because more flights and passengers are coming? The agent ranks **earning potential from traffic**. It does not estimate profit: it has no construction cost or revenue data.
@@ -9,8 +7,8 @@ Where in the US would renovating or expanding an airport terminal pay off, becau
 ## How it works
 
 ```
-BTS flight data + OurAirports runways
-      │  refresh script (run monthly)
+BTS public API + FAA runway API + BTS files
+      │  refresh script (run weekly)
       ▼
 DuckDB file: monthly totals and per-airport figures
       │  Python: scores and rankings
@@ -21,6 +19,36 @@ OpenSky: aircraft around an airport right now (background only)
 ```
 
 The interface is a Streamlit chat. Under each answer it shows the figures, sources and caveats used, with live aircraft counts in a separate box.
+
+### The five tools
+
+| Tool | Answers |
+|---|---|
+| Top candidates | Which airports in a region or state have the strongest case |
+| Compare airports | How named airports differ on traffic, growth, delays and scores |
+| Airport profile | One airport's figures beside the typical airport |
+| Route mix | Share of long-haul and international departures |
+| Current activity | Aircraft around an airport right now |
+
+Each is a typed Python function; the model sees its name, parameters and description.
+
+### Code layout
+
+```
+app.py                  the chat screen
+airport_agent/
+  sources.py            fetching from the APIs and files
+  load.py, refresh.py   building and updating the database
+  metrics.py, scoring.py   figures, ranks, scores, candidates
+  airports.py           finding an airport by code, city or name
+  tools.py              the five tools
+  agent.py              instructions, the tool-calling loop, voice
+  live.py               OpenSky
+  panel.py              "How we got this"
+  config.py             weights, thresholds and limits
+scripts/                refresh, terminal chat, answer check
+tests/                  automated tests
+```
 
 ## Scoring methodology
 
@@ -50,7 +78,7 @@ An airport is a candidate when it is growing **and** both scores are above 50. C
 
 - This favours size. A large airport growing slowly can outrank a small one growing fast, which matches the goal of added traffic after investment.
 - The latest year is flagged, not overridden, when passengers fell, growth flattened, or growth jumped sharply.
-- An airport missing one ingredient is listed separately, and only when it would rank among the results shown.
+- An airport lacking data from one source is listed separately, and only when it would rank among the results shown. Taxi-out time and delays come from the same source, so an airport without on-time data still appears there.
 
 ### Unmet demand
 
@@ -59,6 +87,12 @@ No public source publishes it. The agent says it is an estimate and reasons from
 ### Legal limits
 
 At SNA, DCA, LGA and JFK, rules restrict flights, so demand may not turn into traffic. The answer says so.
+
+### Signals considered and left out
+
+- **Cancellations not caused by weather.** They mostly reflect airline operations, so they say little about whether an airport needs more room.
+- **Peak-hour bottlenecks.** They need flight-by-flight analysis by time of day; average taxi-out time and delays stand in for them. A natural next step.
+- **One blended score.** Replaced by two, so the kind of shortage stays visible.
 
 ## Where AI is used, and where it is not
 

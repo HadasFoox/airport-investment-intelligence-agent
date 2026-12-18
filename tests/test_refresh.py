@@ -175,3 +175,12 @@ def test_an_unreadable_route_file_is_fetched_again(tmp_path):
     sources = FakeSources()
     run(tmp_path, sources)
     assert "t100 2026" in sources.asked and info(tmp_path)[0]["routes_through"] == "2026-08"
+
+
+def test_a_damaged_file_left_in_the_cache_is_fetched_again(tmp_path):
+    run(tmp_path, FakeSources())
+    (tmp_path / "cache" / "ontime" / "ontime_2026_08.zip").write_bytes(b"PK half a file")
+    sources = FakeSources(published=(2026, 9))
+    run(tmp_path, sources)
+    assert "ontime 2026-08" in sources.asked
+    assert data_through(tmp_path) == "2026-09"

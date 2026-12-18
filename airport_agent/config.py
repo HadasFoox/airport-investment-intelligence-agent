@@ -13,7 +13,7 @@ MIN_RUNWAY_FT = 5000  # airliners generally do not use shorter runways
 FLAT_RATIO = 1 / 3  # latest-year growth below this share of the 3-year yearly rate counts as flattening
 JUMP_RATIO = 2  # a latest year growing over twice the earlier rate, by at least JUMP_MIN_GAP, is a sharp jump
 JUMP_MIN_GAP = 0.05
-PARTIAL_MAX_MISSING = 1  # an airport lacking more ingredients than this is never listed as worth checking
+PARTIAL_MAX_MISSING = 1  # data sources, see SHARED_SOURCE  # an airport lacking more ingredients than this is never listed as worth checking
 LIVE_MAX_AGE_MIN = 30  # live data older than this is fetched again
 LIVE_BOX_DEGREES = 0.25  # half-width of the area searched around an airport
 GEMINI_TIMEOUT_SECONDS = 30  # per request; without it a stalled reply hangs the chat
@@ -34,3 +34,8 @@ BTS_CODE_ALIASES = {"DJT": "PBI"}
 
 # FAA runway records filed under a code that differs from the one BTS reports.
 FAA_CODE_ALIASES = {"IWA": "AZA", "GPI": "FCA", "DJT": "PBI"}
+
+# Figures that come from the same data source: lacking both counts as one gap, not two.
+SHARED_SOURCE = {"taxi_out_min": "on_time", "nas_delay_share": "on_time"}
+# Destinations that are not abroad, although they have their own country code.
+US_TERRITORIES = ("PR", "VI", "GU", "AS", "MP")

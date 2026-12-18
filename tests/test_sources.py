@@ -140,12 +140,12 @@ def test_traffic_is_read_page_by_page_from_the_bts_api(tmp_path, monkeypatch):
 
 def test_runways_are_read_page_by_page_from_the_faa_service(tmp_path):
     def page(code, more):
-        return Reply({"features": [{"attributes": {"ARPT_ID": code, "RWY_ID": "04/22", "RWY_LEN": 7000}}],
+        return Reply({"features": [{"attributes": {"ARPT_ID": code, "RWY_ID": "04/22", "RWY_LEN": 7000, "SURFACE_TYPE_CODE": "ASPH"}}],
                       "exceededTransferLimit": more})
     session = Session(page("BOS", True), page("SFO", False))
     fetch_runways(session, tmp_path / "runways.csv")
     assert (tmp_path / "runways.csv").read_text().splitlines() == [
-        "ARPT_ID,RWY_ID,RWY_LEN", "BOS,04/22,7000", "SFO,04/22,7000"]
+        "ARPT_ID,RWY_ID,RWY_LEN,SURFACE_TYPE_CODE", "BOS,04/22,7000,ASPH", "SFO,04/22,7000,ASPH"]
 
 
 @pytest.mark.parametrize("fetch, reply", [
@@ -157,3 +157,15 @@ def test_an_api_that_fails_or_changes_is_reported_and_writes_nothing(tmp_path, f
     with pytest.raises(FetchError):
         fetch(Session(*[reply] * sources.ATTEMPTS), tmp_path / "out.csv")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_zip_damaged_inside_is_reported_not_crashed_on(tmp_path):
+    good = io.BytesIO()
+    with zipfile.ZipFile(good, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("data.csv", "a,b\n" + "1,2\n" * 500)
+    damaged = bytearray(good.getvalue())
+    damaged[40:60] = b"x" * 20
+    session = Session(*[Reply(bytes(damaged))] * sources.ATTEMPTS)
+    with pytest.raises(FetchError):
+        download(session, "http://x/y.zip", tmp_path / "y.zip")
+    assert not (tmp_path / "y.zip").exists()
